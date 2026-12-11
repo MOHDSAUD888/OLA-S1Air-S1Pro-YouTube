@@ -38,6 +38,7 @@ public final class ScanTab implements Tab {
 
     /** Ports probed per host, with the service they hint at. */
     private static final int[] PORTS = {50005, 5555, 8009, 8008, 8060, 7000, 22, 80, 443, 9000, 62078};
+    private static final int[] SCOOTER_PORTS = {50005, 5555};
 
     private final Context ctx;
     private final ScrollView root;
@@ -181,6 +182,7 @@ public final class ScanTab implements Tab {
         });
 
         if (prefix != null) {
+            final boolean scootersOnly = onlyScooters;
             for (int i = 1; i <= 254; i++) {
                 final String ip = prefix + i;
                 pool.execute(() -> {
@@ -188,8 +190,8 @@ public final class ScanTab implements Tab {
                         if (!scanning) {
                             return;
                         }
-                        List<Integer> open = probe(ip);
-                        boolean reachable = open.isEmpty() && reachable(ip);
+                        List<Integer> open = probe(ip, scootersOnly);
+                        boolean reachable = !scootersOnly && open.isEmpty() && reachable(ip);
                         if (!open.isEmpty() || reachable) {
                             final String mac = arpMac(ip);
                             final boolean self = ip.equals(own);
@@ -293,10 +295,12 @@ public final class ScanTab implements Tab {
 
     // ------------------------------------------------------------- probing
 
-    private static List<Integer> probe(String ip) {
+    private static List<Integer> probe(String ip, boolean scootersOnly) {
+        int[] ports = scootersOnly ? SCOOTER_PORTS : PORTS;
+        int timeoutMs = scootersOnly ? 220 : 350;
         List<Integer> open = new ArrayList<>();
-        for (int port : PORTS) {
-            if (portOpen(ip, port, 350)) {
+        for (int port : ports) {
+            if (portOpen(ip, port, timeoutMs)) {
                 open.add(port);
             }
         }

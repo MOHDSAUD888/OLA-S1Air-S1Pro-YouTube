@@ -1022,10 +1022,10 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Fill the address, switch to Direct mode, and connect — for a saved target. */
+    /** Fill the address, pick Auto for MAC or Direct for IP, and connect. */
     private void useTarget(String addr) {
         address.setText(addr);
-        applyMode(MODE_DIRECT, true);
+        applyMode(Addr.isMac(addr) ? MODE_AUTO : MODE_DIRECT, true);
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ADDRESS, addr).apply();
         onConnectClicked();
     }
