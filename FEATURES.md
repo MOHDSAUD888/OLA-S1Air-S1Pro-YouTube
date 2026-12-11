@@ -1,6 +1,6 @@
 # Pegasus (`ola-s1-rea`) — Feature Tracker
 
-Tracks features adapted from the `ola-s1-mods` reference repository (`Asjohn720/ola-s1-mods`, GPLv3), re-implemented cleanly in Java for Pegasus (MIT).
+Tracks features adapted from `ola-s1-mods` (`Asjohn720/ola-s1-mods`, GPLv3) and original Pegasus UX enhancements, implemented cleanly in Java for Pegasus (MIT).
 
 | # | Feature | Branch | Status | Notes |
 |---|---|---|---|---|
@@ -10,4 +10,8 @@ Tracks features adapted from the `ola-s1-mods` reference repository (`Asjohn720/
 | 4 | MoveOS `>= 4.0.5` Support Badge | `feat/moveos-support-badge` | ✅ Implemented | Added `VehicleInfo.isMoveOsSupported()` in `:core` (tested in `SelfTest`) and a `Mods supported` / `MoveOS < 4.0.5` badge in `VehicleTab`. |
 | 5 | Root Shell Quick Preset Chips | `feat/shell-presets` | ✅ Implemented | Horizontal scrollable preset command chips (`id -u`, `getprop ...`, `pm list packages -3`, `cat /proc/meminfo`, `df -h /data`, `dumpsys battery`) above the command box in `AdbTab`. |
 | 6 | Direct MAC-to-IPv6 Input & Multicast Scan | `feat/ipv6-mac-discovery` | ✅ Implemented | `Addr` accepts bare 12-hex MACs too; `Net.connect()` & `MainActivity` resolve pasted MACs via EUI-64 across active Wi-Fi/hotspot interfaces; `ScanTab` adds `ping6 ff02::1%iface` and `ip neigh` IPv6 discovery alongside `/24` IPv4 scan. |
-| — | Bundled `smartball-latest.apk` | — | ⛔ Excluded | Closed-source APK excluded from GPLv3; Pegasus already supports your own `S1 Nav` (`com.saud.ball`). |
+| 7 | Saved-Connection Startup Auto-Retry | `feat/startup-auto-retry` | ✅ Implemented | Silently probes the saved IPv4/MAC/IPv6 target once on cold start (`trySavedConnectOnLaunch`) and connects immediately if reachable; `autoTick` reuses the shared `canReachTarget()` helper. |
+| 8 | Connection Details Dialog | `feat/connection-details-sheet` | ✅ Implemented | `ℹ Details` chip in connection panel (and long-press on status pill) shows link type, target, Customer-mode safety, live scooter summary, plus quick **Reconnect** / **Disconnect** actions. |
+| 9 | Hardware & Firmware Info Card | `feat/hardware-firmware-hub` | ✅ Implemented | `VehicleInfo.applyPropsLine()` parses Android version, build ID, SoC/board, and `scootermode` in one read-only RPC; displayed in a **Hardware & firmware** card in `VehicleTab`. |
+| 10 | Shareable Diagnostic Report | `feat/shareable-diag-logs` | ✅ Implemented | **Share report** (`ACTION_SEND`) and **Copy report** in `DevTab` bundle app/phone info, link/bus state, and recent CAN frames without any tokens or private data. |
+| — | Bundled `smartball-latest.apk` / Closed-source APKs | — | ⛔ Excluded | Closed-source APKs are excluded from GPLv3 and never decompiled or copied; Pegasus already supports your own `S1 Nav` (`com.saud.ball`). |
