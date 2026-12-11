@@ -4,6 +4,7 @@ import android.graphics.Rect;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.SystemClock;
 import android.view.InputEvent;
@@ -103,7 +104,7 @@ public final class Agent {
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FORMAT_SURFACE);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
         // Keep emitting frames when the dash is static, else the decoder stalls.
         format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -111,9 +112,15 @@ public final class Agent {
         Surface inputSurface = codec.createInputSurface();
         IBinder display = createMirrorDisplay(inputSurface, width, height);
         codec.start();
+        Bundle syncReq = new Bundle();
+        syncReq.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+        try {
+            codec.setParameters(syncReq);
+        } catch (Exception ignored) {
+        }
 
         // Control messages flow the other way on the same socket.
-        Thread control = new Thread(() -> readControl(in), "control");
+        Thread control = new Thread(() -> readControl(socket, in), "control");
         control.setDaemon(true);
         control.start();
 
@@ -154,7 +161,7 @@ public final class Agent {
         }
     }
 
-    private void readControl(DataInputStream in) {
+    private void readControl(Socket socket, DataInputStream in) {
         try {
             while (true) {
                 int action = in.readUnsignedByte();
@@ -166,6 +173,12 @@ public final class Agent {
             // client gone
         } catch (Exception e) {
             log("control: " + e);
+        } finally {
+            // Close socket immediately so the encoder loop wakes up and returns to accept().
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
         }
     }
 

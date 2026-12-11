@@ -29,9 +29,12 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import dev.olatool.core.Addr;
 
@@ -56,7 +59,9 @@ public final class MirrorTab implements Tab {
     private static final String REMOTE_APK = "/data/local/tmp/mirror.apk";
     private static final int DASH_W = 800;     // panel is 800x480; agent args
     private static final int DASH_H = 480;
-    private static final int BITRATE = 6_000_000;
+    private static final int BITRATE = 2_500_000;
+    private static final int RECONNECT_LIMIT = 8;
+    private static final int STREAM_TIMEOUT_MS = 5_000;
     private static final String NAV = "com.olaelectric.olaevnavigation/"
             + "com.olaelectric.navigation.screens.main.presentation.view.MainActivity";
     private static final String HMI_COMP = "com.olaelectric.hmiclient/.MainActivity";
@@ -71,8 +76,12 @@ public final class MirrorTab implements Tab {
     private final View stopButton;
 
     private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    private final Object netLock = new Object();
     private volatile boolean surfaceReady;
     private volatile boolean running;
+    private volatile boolean streamActive;
+    private volatile boolean surfacePaused;
+    private volatile Addr.Target activeTarget;
     private volatile Socket socket;
     private volatile DataOutputStream control;
     private Thread netThread;
@@ -127,9 +136,24 @@ public final class MirrorTab implements Tab {
         sp.topMargin = Ui.dp(activity, 12);
         surfaceView.setLayoutParams(sp);
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder h) { surfaceReady = true; }
+            @Override
+            public void surfaceCreated(SurfaceHolder h) {
+                surfaceReady = true;
+                if (running && !streamActive && activeTarget != null) {
+                    surfacePaused = false;
+                    status.setText("Resuming mirror…");
+                    launchNetThread(activeTarget);
+                }
+            }
             @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { }
-            @Override public void surfaceDestroyed(SurfaceHolder h) { surfaceReady = false; }
+            @Override
+            public void surfaceDestroyed(SurfaceHolder h) {
+                surfaceReady = false;
+                if (running) {
+                    surfacePaused = true;
+                    closeSocketOnly();
+                }
+            }
         });
         surfaceView.setOnTouchListener(this::onTouch);
         body.addView(surfaceView);
@@ -295,25 +319,52 @@ public final class MirrorTab implements Tab {
             return;
         }
         running = true;
+        surfacePaused = false;
+        surfaceView.setKeepScreenOn(true);
         startButton.setEnabled(false);
         stopButton.setVisibility(View.VISIBLE);
-        status.setText("Pushing agent to dash...");
+        status.setText("Waking dash & starting agent...");
 
-        // Push + launch the agent on the IO thread (uses the shell), then the
-        // decode/stream happens on its own net thread.
+        // Wake the dash, push + launch the agent on the IO thread (uses the
+        // shell), then the decode/stream happens on its own net thread.
         conn.run(rpc -> {
+            safeShell(rpc, "input keyevent 224", 4_000);
+            safeShell(rpc, "svc power stayon true", 4_000);
             pushAgent(rpc);
             launchAgent(rpc);
             return conn.target();
         }, (target, error) -> {
+            if (!running) {
+                return;
+            }
             if (error != null || target == null) {
                 stop("Agent launch failed: " + (error == null ? "no target" : error.getMessage()));
                 return;
             }
+            activeTarget = target;
             status.setText("Connecting to dash...");
+            launchNetThread(target);
+        });
+    }
+
+    private void launchNetThread(Addr.Target target) {
+        synchronized (netLock) {
+            if (!running || !surfaceReady || streamActive || target == null) {
+                return;
+            }
+            streamActive = true;
             netThread = new Thread(() -> streamLoop(target), "mirror-net");
             netThread.start();
-        });
+        }
+    }
+
+    private void closeSocketOnly() {
+        Socket s = socket;
+        socket = null;
+        control = null;
+        if (s != null) {
+            try { s.close(); } catch (Exception ignored) { }
+        }
     }
 
     /** Streams the bundled agent APK to the dash in base64 chunks (tee -a, since
@@ -337,20 +388,17 @@ public final class MirrorTab implements Tab {
     }
 
     private void launchAgent(dev.olatool.core.Rpc rpc) {
-        // Kill any stale agent, then start detached. Separate >/2> redirects:
-        // the daemon's splitter breaks the combined 2>&1 form.
+        // Kill any stale agent, then write a launcher script via base64 so
+        // Rpc.shell's ${IFS} replacement never corrupts > / 2> filenames.
         safeShell(rpc, "pkill -f dev.olatool.mirror.Agent", 8_000);
-        // 'env VAR=val cmd' sets CLASSPATH then execs app_process. A bare
-        // 'CLASSPATH=... app_process' prefix only works as a shell command word;
-        // after setsid it would be treated as the program name and fail.
-        String cmd = "setsid env CLASSPATH=" + REMOTE_APK
+        String launchScript = "setsid env CLASSPATH=" + REMOTE_APK
                 + " app_process / dev.olatool.mirror.Agent "
                 + PORT + " " + DASH_W + " " + DASH_H + " " + BITRATE
-                + " >/data/local/tmp/mirror.out 2>/data/local/tmp/mirror.err &";
-        // Fire-and-forget: a backgrounded command never closes its stream, so the
-        // daemon lets the RPC hit its deadline even though the agent did start.
-        // The connect-retry in streamLoop is the real "did it come up?" check.
-        safeShell(rpc, cmd, 4_000);
+                + " >/data/local/tmp/mirror.out 2>/data/local/tmp/mirror.err </dev/null &\n";
+        String b64 = Base64.encodeToString(
+                launchScript.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        safeShell(rpc, "echo " + b64 + " | base64 -d | tee /data/local/tmp/mirror-launch.sh >/dev/null", 6_000);
+        safeShell(rpc, "sh /data/local/tmp/mirror-launch.sh", 4_000);
     }
 
     private static void safeShell(dev.olatool.core.Rpc rpc, String cmd, long timeout) {
@@ -382,18 +430,77 @@ public final class MirrorTab implements Tab {
     // --------------------------------------------------------------- stream
 
     private void streamLoop(Addr.Target target) {
+        int failStreak = 0;
+        try {
+            while (running && surfaceReady) {
+                boolean decodedAny = false;
+                try {
+                    decodedAny = streamOnce(target);
+                    if (decodedAny) {
+                        failStreak = 0;
+                    }
+                } catch (Exception e) {
+                    closeSocketOnly();
+                    if (!running || !surfaceReady) {
+                        break;
+                    }
+                    failStreak++;
+                    if (failStreak > RECONNECT_LIMIT) {
+                        String msg = e.getMessage();
+                        conn.post(() -> stop("Stream lost: " + (msg == null ? e.getClass().getSimpleName() : msg)));
+                        return;
+                    }
+                    final int attempt = failStreak;
+                    conn.post(() -> status.setText("Reconnecting (" + attempt + "/" + RECONNECT_LIMIT + ")…"));
+                    try {
+                        Thread.sleep(600);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                    // Every 2nd miss, wake dash and ensure the remote agent is still up.
+                    if (attempt % 2 == 0 && conn.ready()) {
+                        relaunchAgentBlocking();
+                    }
+                }
+            }
+        } finally {
+            synchronized (netLock) {
+                streamActive = false;
+            }
+            if (running && surfacePaused) {
+                conn.post(() -> status.setText("Paused — return to Mirror to resume."));
+            }
+        }
+    }
+
+    private void relaunchAgentBlocking() {
+        CountDownLatch latch = new CountDownLatch(1);
+        conn.run(rpc -> {
+            safeShell(rpc, "input keyevent 224", 4_000);
+            safeShell(rpc, "svc power stayon true", 4_000);
+            pushAgent(rpc);
+            launchAgent(rpc);
+            return null;
+        }, (v, err) -> latch.countDown());
+        try {
+            latch.await(12, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    /** Single connected decode pass; throws on socket/codec error or returns when paused/stopped. */
+    private boolean streamOnce(Addr.Target target) throws Exception {
         MediaCodec decoder = null;
+        boolean decodedAny = false;
         try {
             Socket s = new Socket();
             // The agent may need a beat to bind; retry a few times. Keep the
             // %scope on a link-local host (fe80::…%wlan0): without it the kernel
-            // has no interface to route on and connect() fails ENETUNREACH, so
-            // the mirror never starts on a BSSID/ARP-derived link-local link.
-            // InetAddress.getByName accepts the named scope and resolves it.
+            // has no interface to route on and connect() fails ENETUNREACH.
             InetSocketAddress dest = new InetSocketAddress(
                     InetAddress.getByName(target.host), PORT);
             Exception last = null;
-            for (int attempt = 0; attempt < 10 && running; attempt++) {
+            for (int attempt = 0; attempt < 10 && running && surfaceReady; attempt++) {
                 try {
                     s = new Socket();
                     s.connect(dest, 1500);
@@ -404,10 +511,16 @@ public final class MirrorTab implements Tab {
                     Thread.sleep(400);
                 }
             }
+            if (!running || !surfaceReady) {
+                try { s.close(); } catch (Exception ignored) { }
+                return false;
+            }
             if (last != null) {
                 throw last;
             }
             s.setTcpNoDelay(true);
+            s.setKeepAlive(true);
+            s.setSoTimeout(STREAM_TIMEOUT_MS);
             socket = s;
             control = new DataOutputStream(s.getOutputStream());
             DataInputStream in = new DataInputStream(s.getInputStream());
@@ -423,7 +536,8 @@ public final class MirrorTab implements Tab {
             decoder.start();
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            while (running) {
+            long ptsUs = 0;
+            while (running && surfaceReady) {
                 int len = in.readInt();
                 int flags = in.readUnsignedByte();
                 byte[] data = new byte[len];
@@ -439,19 +553,21 @@ public final class MirrorTab implements Tab {
                     ByteBuffer b = decoder.getInputBuffer(ii);
                     b.clear();
                     b.put(data);
-                    int bf = (flags & 1) != 0 ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0;
-                    decoder.queueInputBuffer(ii, 0, len, 0, bf);
+                    int bf = 0;
+                    if ((flags & 1) != 0) bf |= MediaCodec.BUFFER_FLAG_CODEC_CONFIG;
+                    if ((flags & 2) != 0) bf |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+                    decoder.queueInputBuffer(ii, 0, len, ptsUs, bf);
+                    ptsUs += 33_333L;
                 }
                 int oi;
                 while ((oi = decoder.dequeueOutputBuffer(info, 0)) >= 0) {
                     decoder.releaseOutputBuffer(oi, true);   // render to surface
+                    decodedAny = true;
                 }
             }
-        } catch (Exception e) {
-            if (running) {
-                conn.post(() -> stop("Stream error: " + e.getMessage()));
-            }
+            return decodedAny;
         } finally {
+            closeSocketOnly();
             if (decoder != null) {
                 try { decoder.stop(); } catch (Exception ignored) { }
                 decoder.release();
@@ -727,12 +843,10 @@ public final class MirrorTab implements Tab {
             stopRecording();
         }
         running = false;
-        Socket s = socket;
-        socket = null;
-        control = null;
-        if (s != null) {
-            try { s.close(); } catch (Exception ignored) { }
-        }
+        surfacePaused = false;
+        activeTarget = null;
+        surfaceView.setKeepScreenOn(false);
+        closeSocketOnly();
         startButton.setEnabled(true);
         stopButton.setVisibility(View.GONE);
         status.setText(msg);
@@ -779,8 +893,7 @@ public final class MirrorTab implements Tab {
 
     @Override
     public void onHide() {
-        if (running) {
-            stop("Idle.");
-        }
+        // Keep running across tab switches; surfaceDestroyed pauses the decoder
+        // cleanly and surfaceCreated resumes the stream automatically.
     }
 }
