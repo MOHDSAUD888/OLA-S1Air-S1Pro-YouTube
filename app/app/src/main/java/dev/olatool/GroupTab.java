@@ -84,6 +84,14 @@ public final class GroupTab implements Tab {
         startAt = index;
     }
 
+    /** Switches to child {@code index} whether or not this group has already been shown. */
+    public void showChild(int index) {
+        startAt = index;
+        if (current >= 0) {
+            select(index);
+        }
+    }
+
     @Override
     public void onShow() {
         visible = true;

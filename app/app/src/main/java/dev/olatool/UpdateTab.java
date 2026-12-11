@@ -119,6 +119,88 @@ public final class UpdateTab implements Tab {
 
     // --------------------------------------------------------------- checking
 
+    /** Outcome of checking GitHub's {@code latest-debug} release against this APK. */
+    static final class ReleaseCheck {
+        final int httpCode;
+        final String etag;
+        final String url;
+        final long size;
+        final String updatedAt;
+        final boolean available;
+        final String message;
+
+        ReleaseCheck(int httpCode, String etag, String url, long size,
+                String updatedAt, boolean available, String message) {
+            this.httpCode = httpCode;
+            this.etag = etag;
+            this.url = url;
+            this.size = size;
+            this.updatedAt = updatedAt;
+            this.available = available;
+            this.message = message;
+        }
+    }
+
+    /**
+     * Queries GitHub's {@code latest-debug} release once and compares its APK
+     * {@code updated_at} timestamp against this APK's {@code lastUpdateTime}.
+     * Safe to call from any background thread; never throws.
+     */
+    static ReleaseCheck fetchRelease(Context ctx, String ifNoneMatch) {
+        try {
+            HttpsURLConnection c = (HttpsURLConnection) new URL(API).openConnection();
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("User-Agent", "Pegasus-Updater");
+            if (ifNoneMatch != null) {
+                c.setRequestProperty("If-None-Match", ifNoneMatch);
+            }
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(12000);
+            int code = c.getResponseCode();
+            if (code == 304) {
+                return new ReleaseCheck(code, ifNoneMatch, null, 0, null, false,
+                        "Up to date (checked " + now() + ").");
+            }
+            if (code == 403) {
+                return new ReleaseCheck(code, ifNoneMatch, null, 0, null, false,
+                        "GitHub rate limit hit — will try again.");
+            }
+            if (code != 200) {
+                return new ReleaseCheck(code, ifNoneMatch, null, 0, null, false,
+                        "Check failed: HTTP " + code);
+            }
+            String newEtag = c.getHeaderField("ETag");
+            JSONObject root = new JSONObject(readBody(c));
+            JSONArray assets = root.optJSONArray("assets");
+            String url = null;
+            long size = 0;
+            String updatedAt = null;
+            if (assets != null) {
+                for (int k = 0; k < assets.length(); k++) {
+                    JSONObject a = assets.getJSONObject(k);
+                    if (ASSET.equals(a.optString("name"))) {
+                        url = a.optString("browser_download_url", null);
+                        size = a.optLong("size", 0);
+                        updatedAt = a.optString("updated_at", null);
+                        break;
+                    }
+                }
+            }
+            if (url == null || updatedAt == null) {
+                return new ReleaseCheck(code, newEtag, null, 0, null, false,
+                        "No " + ASSET + " in the release yet.");
+            }
+            long assetMs = Instant.parse(updatedAt).toEpochMilli();
+            long installedMs = ctx.getPackageManager()
+                    .getPackageInfo(ctx.getPackageName(), 0).lastUpdateTime;
+            boolean available = assetMs > installedMs;
+            return new ReleaseCheck(code, newEtag, url, size, updatedAt, available, null);
+        } catch (Exception e) {
+            return new ReleaseCheck(0, ifNoneMatch, null, 0, null, false,
+                    "Check failed: " + msg(e));
+        }
+    }
+
     private void checkNow(boolean auto) {
         if (checking) {
             return;
@@ -126,72 +208,28 @@ public final class UpdateTab implements Tab {
         checking = true;
         io.execute(() -> {
             try {
-                HttpsURLConnection c = (HttpsURLConnection) new URL(API).openConnection();
-                c.setRequestProperty("Accept", "application/vnd.github+json");
-                c.setRequestProperty("User-Agent", "Pegasus-Updater");
-                if (etag != null) {
-                    c.setRequestProperty("If-None-Match", etag);
+                ReleaseCheck res = fetchRelease(activity, etag);
+                if (res.etag != null) {
+                    etag = res.etag;
                 }
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(12000);
-                int code = c.getResponseCode();
-                if (code == 304) {
-                    post("Up to date (checked " + now() + ").");
+                if (res.url == null || res.updatedAt == null) {
+                    post(res.message != null ? res.message : "Check failed.");
                     return;
                 }
-                if (code == 403) {
-                    post("GitHub rate limit hit — will try again.");
-                    return;
-                }
-                if (code != 200) {
-                    post("Check failed: HTTP " + code);
-                    return;
-                }
-                String tag = c.getHeaderField("ETag");
-                if (tag != null) {
-                    etag = tag;
-                }
-                JSONObject root = new JSONObject(readBody(c));
-                JSONArray assets = root.optJSONArray("assets");
-                String url = null;
-                long size = 0;
-                String updatedAt = null;
-                if (assets != null) {
-                    for (int k = 0; k < assets.length(); k++) {
-                        JSONObject a = assets.getJSONObject(k);
-                        if (ASSET.equals(a.optString("name"))) {
-                            url = a.optString("browser_download_url", null);
-                            size = a.optLong("size", 0);
-                            updatedAt = a.optString("updated_at", null);
-                            break;
-                        }
-                    }
-                }
-                if (url == null || updatedAt == null) {
-                    post("No " + ASSET + " in the release yet.");
-                    return;
-                }
-                long assetMs = Instant.parse(updatedAt).toEpochMilli();
-                long installedMs = activity.getPackageManager()
-                        .getPackageInfo(activity.getPackageName(), 0).lastUpdateTime;
-                latestUrl = url;
-                latestSize = size;
-                latestMarker = updatedAt;
-                final boolean available = assetMs > installedMs;
-                final String built = updatedAt;
+                latestUrl = res.url;
+                latestSize = res.size;
+                latestMarker = res.updatedAt;
                 final boolean autoNow = auto;
                 activity.runOnUiThread(() -> {
-                    if (available) {
-                        log("Update available — built " + built + ".");
-                        if (autoNow && autoBox.isChecked() && !built.equals(installingMarker)) {
+                    if (res.available) {
+                        log("Update available — built " + res.updatedAt + ".");
+                        if (autoNow && autoBox.isChecked() && !res.updatedAt.equals(installingMarker)) {
                             installFrom(latestUrl, latestSize, latestMarker);
                         }
                     } else {
-                        log("Up to date (latest build " + built + ").");
+                        log("Up to date (latest build " + res.updatedAt + ").");
                     }
                 });
-            } catch (Exception e) {
-                post("Check failed: " + msg(e));
             } finally {
                 checking = false;
             }

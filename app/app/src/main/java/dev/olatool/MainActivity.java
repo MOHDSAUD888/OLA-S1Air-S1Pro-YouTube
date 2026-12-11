@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_ADDRESS = "address";
     private static final String KEY_MODE = "conn_mode";
     private static final String KEY_AUTOCONNECT = "autoconnect";
+    private static final String KEY_UPDATE_SKIP = "update_skip_marker";
     private static final String MODE_AUTO = "auto";
     private static final String MODE_DIRECT = "direct";
     // Top-level groups. Each hosts several related screens behind a segmented
@@ -77,6 +78,7 @@ public final class MainActivity extends Activity {
     private HorizontalScrollView barScroll;
     private int current = -1;
     private String pendingAddress;
+    private String pendingUpdateMarker;
     private String connMode = MODE_AUTO;
     private Button modeAuto;
     private Button modeDirect;
@@ -160,6 +162,7 @@ public final class MainActivity extends Activity {
         autoConnect = prefs.getBoolean(KEY_AUTOCONNECT, false);
         styleAutoChip();
         scheduleAuto();
+        checkUpdateOnStartup();
     }
 
     /** Toggle the "connect by itself when the scooter is reachable" feature. */
@@ -329,6 +332,7 @@ public final class MainActivity extends Activity {
             host.removeView(lockOverlay);
             lockOverlay = null;
         }
+        showPendingUpdateDialog();
     }
 
     private View pinGate(boolean twoFactor, Runnable onPass) {
@@ -933,6 +937,58 @@ public final class MainActivity extends Activity {
     public void openInstaller() {
         ((GroupTab) tabs[6]).startAt(0);
         selectTab(6);
+    }
+
+    /** Jump to the self-updater (Tools → Update). */
+    public void openUpdater() {
+        ((GroupTab) tabs[6]).showChild(9);
+        selectTab(6);
+    }
+
+    /**
+     * Checks GitHub's latest-debug release once on launch. Silent when offline,
+     * up to date, rate-limited, or skipped by the user for this build marker.
+     */
+    private void checkUpdateOnStartup() {
+        final String skipMarker = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(KEY_UPDATE_SKIP, "");
+        Thread t = new Thread(() -> {
+            UpdateTab.ReleaseCheck res = UpdateTab.fetchRelease(getApplicationContext(), null);
+            if (!res.available || res.updatedAt == null || res.updatedAt.equals(skipMarker)) {
+                return;
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                pendingUpdateMarker = res.updatedAt;
+                if (!Lock.anySet(this) || !Lock.isLocked()) {
+                    showPendingUpdateDialog();
+                }
+            });
+        }, "startup-update");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void showPendingUpdateDialog() {
+        if (pendingUpdateMarker == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (Lock.anySet(this) && Lock.isLocked()) {
+            return;
+        }
+        final String marker = pendingUpdateMarker;
+        pendingUpdateMarker = null;
+        new AlertDialog.Builder(this)
+                .setTitle("Update available")
+                .setMessage("A newer Pegasus build (" + marker + ") is available on GitHub.")
+                .setPositiveButton("Install", (d, w) -> openUpdater())
+                .setNegativeButton("Later", null)
+                .setNeutralButton("Don't ask again", (d, w) ->
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                                .putString(KEY_UPDATE_SKIP, marker).apply())
+                .show();
     }
 
     /** Jump to live location (Cloud → Track) from the Home dashboard. */
