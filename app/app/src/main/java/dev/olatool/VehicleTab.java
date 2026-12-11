@@ -53,6 +53,7 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
     private final Ui.Kv generationRow;
     private final Ui.Kv batteryRow;
     private final Ui.Kv moveOsRow;
+    private final TextView moveOsBadge;
     private final Ui.Kv uptimeRow;
     private final Ui.Kv registrationRow;
     private final Ui.Kv purchasedRow;
@@ -242,6 +243,14 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
         generationRow = addKv(details.body, "Generation");
         batteryRow = addKv(details.body, "Battery");
         moveOsRow = addKv(details.body, "MoveOS");
+        moveOsBadge = Ui.pill(activity, "", Ui.ACCENT);
+        moveOsBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        badgeLp.topMargin = dp(4);
+        badgeLp.bottomMargin = dp(6);
+        details.body.addView(moveOsBadge, badgeLp);
         uptimeRow = addKv(details.body, "Uptime");
         registrationRow = addKv(details.body, "Registration");
         registrationRow.value.setTextSize(12);
@@ -442,6 +451,15 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
         Ui.set(generationRow.value, orDash(info.generation));
         Ui.set(batteryRow.value, orDash(info.batteryVariant));
         Ui.set(moveOsRow.value, orDash(info.moveOs));
+        Boolean supported = info.isMoveOsSupported();
+        if (supported == null) {
+            moveOsBadge.setVisibility(View.GONE);
+        } else {
+            moveOsBadge.setVisibility(View.VISIBLE);
+            Ui.pill(moveOsBadge,
+                    supported ? "\u2713 Mods supported (\u2265 4.0.5)" : "\u26A0 MoveOS < 4.0.5 (unsupported)",
+                    supported ? Ui.ACCENT : Ui.WARN);
+        }
         Ui.set(uptimeRow.value, orDash(info.uptime));
         Ui.set(registrationRow.value, orNotAvailable(info.registration));
         Ui.set(purchasedRow.value, orNotAvailable(info.purchaseDate));

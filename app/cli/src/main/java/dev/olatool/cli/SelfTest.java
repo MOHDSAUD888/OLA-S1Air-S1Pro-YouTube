@@ -341,6 +341,13 @@ public final class SelfTest {
                 VehicleInfo.swLine(new Msg.Response(1, "1.2.3\n")));
         eq("sw line kept", "MoveOS 2.0",
                 VehicleInfo.swLine(new Msg.Response(1, "MoveOS 2.0\n")));
+        eq("moveos 3.x unsupported", Boolean.FALSE, VehicleInfo.isMoveOsSupported("MoveOS 3.1.0"));
+        eq("moveos 4.0.4 unsupported", Boolean.FALSE, VehicleInfo.isMoveOsSupported("4.0.4"));
+        eq("moveos 4.0.5 supported", Boolean.TRUE, VehicleInfo.isMoveOsSupported("MoveOS 4.0.5"));
+        eq("moveos 4.1 supported", Boolean.TRUE, VehicleInfo.isMoveOsSupported("4.1.2"));
+        eq("moveos 5.0 supported", Boolean.TRUE, VehicleInfo.isMoveOsSupported("MoveOS 5.0"));
+        eq("moveos blank unknown", null, VehicleInfo.isMoveOsSupported(""));
+        eq("moveos null unknown", null, VehicleInfo.isMoveOsSupported(null));
     }
 
     // ---------------------------------------------------------------- helpers

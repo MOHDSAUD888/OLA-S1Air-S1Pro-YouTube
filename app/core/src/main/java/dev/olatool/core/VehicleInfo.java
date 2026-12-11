@@ -41,6 +41,9 @@ public final class VehicleInfo {
     private static final Pattern GENERATION =
             Pattern.compile("gen\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern MOVEOS_VERSION =
+            Pattern.compile("(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?");
+
     private static final Pattern UPTIME_DAYS = Pattern.compile(
             "\\bup\\s+(\\d+)\\s+days?\\s*,?\\s*(\\d+):(\\d+)");
 
@@ -70,6 +73,34 @@ public final class VehicleInfo {
     public boolean loaded;
 
     public VehicleInfo() {
+    }
+
+    /**
+     * True when {@code versionStr} is MoveOS 4.0.5 or newer (supported for
+     * mods), false when older, and null when blank or unparseable.
+     */
+    public static Boolean isMoveOsSupported(String versionStr) {
+        if (versionStr == null || versionStr.trim().isEmpty()) {
+            return null;
+        }
+        Matcher m = MOVEOS_VERSION.matcher(versionStr);
+        if (!m.find()) {
+            return null;
+        }
+        int major = Integer.parseInt(m.group(1));
+        int minor = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
+        int patch = m.group(3) != null ? Integer.parseInt(m.group(3)) : 0;
+        if (major > 4) {
+            return Boolean.TRUE;
+        }
+        if (major == 4) {
+            return minor > 0 || patch >= 5;
+        }
+        return Boolean.FALSE;
+    }
+
+    public Boolean isMoveOsSupported() {
+        return isMoveOsSupported(moveOs);
     }
 
     /**
