@@ -12,7 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
-import android.widget.CheckBox;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -68,7 +68,7 @@ public final class UpdateTab implements Tab {
 
     private final TextView versionLabel;
     private final TextView status;
-    private final CheckBox autoBox;
+    private final SkeuomorphicToggle autoToggle;
 
     private volatile boolean polling;
     private volatile boolean checking;
@@ -100,11 +100,10 @@ public final class UpdateTab implements Tab {
         versionLabel = Ui.text(activity, "", 12, Ui.DIM);
         card.addView(versionLabel);
 
-        autoBox = new CheckBox(activity);
-        autoBox.setText("Auto-install a new build when found");
-        autoBox.setTextColor(Ui.TEXT);
-        autoBox.setChecked(true);
-        card.addView(autoBox, topMargin(8));
+        autoToggle = new SkeuomorphicToggle(activity).labels("Auto", "Manual");
+        autoToggle.setChecked(true, false);
+        card.addView(Ui.toggleRow(activity, "Auto-install updates",
+                "Prompt to install when a new build drops", autoToggle), topMargin(8));
 
         LinearLayout row = Ui.row(activity);
         row.addView(Ui.button(activity, "Check now", v -> checkNow(false)), weight());
@@ -223,7 +222,7 @@ public final class UpdateTab implements Tab {
                 activity.runOnUiThread(() -> {
                     if (res.available) {
                         log("Update available — built " + res.updatedAt + ".");
-                        if (autoNow && autoBox.isChecked() && !res.updatedAt.equals(installingMarker)) {
+                        if (autoNow && autoToggle.isChecked() && !res.updatedAt.equals(installingMarker)) {
                             installFrom(latestUrl, latestSize, latestMarker);
                         }
                     } else {

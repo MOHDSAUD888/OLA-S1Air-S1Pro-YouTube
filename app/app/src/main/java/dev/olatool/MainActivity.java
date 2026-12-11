@@ -868,15 +868,7 @@ public final class MainActivity extends Activity {
         if (b == null) {
             return;
         }
-        if (selected) {
-            b.setTextColor(Ui.ACCENT);
-            b.setTypeface(null, android.graphics.Typeface.BOLD);
-            b.setBackground(Ui.round(this, Ui.alpha(Ui.ACCENT, 0x1A), 18, Ui.alpha(Ui.ACCENT, 0x55)));
-        } else {
-            b.setTextColor(Ui.DIM);
-            b.setTypeface(null, android.graphics.Typeface.NORMAL);
-            b.setBackground(Ui.round(this, Ui.CARD, 18, Ui.LINE));
-        }
+        Ui.applyChipStyle(b, selected, Ui.ACCENT);
     }
 
     // ----------------------------------------------------------- saved targets

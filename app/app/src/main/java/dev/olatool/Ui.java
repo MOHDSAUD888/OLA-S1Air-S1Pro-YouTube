@@ -2,8 +2,21 @@ package dev.olatool;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -81,7 +94,7 @@ public final class Ui {
 
     /** Corner radii, in dp. Two sizes only, so every surface matches. */
     public static final int RADIUS_CARD = 20;
-    public static final int RADIUS_CONTROL = 14;
+    public static final int RADIUS_CONTROL = 22;
 
     /** Shown where the vehicle has not reported a value yet. */
     public static final String DASH = "\u2014";
@@ -102,6 +115,129 @@ public final class Ui {
             d.setStroke(dp(c, 1), stroke);
         }
         return d;
+    }
+
+    /**
+     * A tactile skeuomorphic pill/keycap fill with Material ripple on touch:
+     * outer bezel collar, vertical metallic/surface gradient, top specular
+     * edge, subtle bottom depth bevel, and a crisp rim stroke.
+     */
+    public static Drawable skeuomorphic(
+            Context c, int topColor, int bottomColor, int strokeColor,
+            int topHighlight, int glowColor, int radiusDp, int ripple) {
+        Drawable base = new SkeuoDrawable(c, topColor, bottomColor, strokeColor,
+                topHighlight, glowColor, radiusDp);
+        GradientDrawable mask = round(c, 0xFFFFFFFF, radiusDp, 0);
+        return new RippleDrawable(ColorStateList.valueOf(ripple), base, mask);
+    }
+
+    /** Multi-layer Canvas drawable for ThreeUI-style raised skeuomorphic buttons. */
+    private static final class SkeuoDrawable extends Drawable {
+        private final float density;
+        private final int topColor;
+        private final int bottomColor;
+        private final int strokeColor;
+        private final int topHighlight;
+        private final int glowColor;
+        private final int radiusDp;
+
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF body = new RectF();
+        private final RectF ring = new RectF();
+        private final Path clip = new Path();
+
+        SkeuoDrawable(Context c, int topColor, int bottomColor, int strokeColor,
+                int topHighlight, int glowColor, int radiusDp) {
+            this.density = c.getResources().getDisplayMetrics().density;
+            this.topColor = topColor;
+            this.bottomColor = bottomColor;
+            this.strokeColor = strokeColor;
+            this.topHighlight = topHighlight;
+            this.glowColor = glowColor;
+            this.radiusDp = radiusDp;
+            this.stroke.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.isEmpty()) {
+                return;
+            }
+            float pad = 1.5f * density;
+            body.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
+            float r = Math.min(body.height() * 0.5f, radiusDp * density);
+
+            // Outer dark bezel / ambient halo rim inside view bounds.
+            if (glowColor != 0) {
+                stroke.setColor(glowColor);
+                stroke.setStrokeWidth(2.2f * density);
+                ring.set(body.left - 0.5f * density, body.top - 0.5f * density,
+                        body.right + 0.5f * density, body.bottom + 0.5f * density);
+                float rr = Math.min(ring.height() * 0.5f, r + density);
+                canvas.drawRoundRect(ring, rr, rr, stroke);
+            }
+
+            // Vertical 3D body gradient.
+            fill.setShader(new LinearGradient(
+                    0, body.top, 0, body.bottom,
+                    topColor, bottomColor, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(body, r, r, fill);
+            fill.setShader(null);
+
+            // Inner specular top edge & bottom depth shadow clipped inside pill.
+            clip.reset();
+            clip.addRoundRect(body, r, r, Path.Direction.CW);
+            int save = canvas.save();
+            canvas.clipPath(clip);
+            if (topHighlight != 0) {
+                float hiH = 4f * density;
+                fill.setShader(new LinearGradient(
+                        0, body.top, 0, body.top + hiH,
+                        topHighlight, 0x00FFFFFF, Shader.TileMode.CLAMP));
+                canvas.drawRect(body.left, body.top, body.right, body.top + hiH, fill);
+                fill.setShader(null);
+            }
+            float shH = 3.5f * density;
+            fill.setShader(new LinearGradient(
+                    0, body.bottom - shH, 0, body.bottom,
+                    0x00000000, 0x38000000, Shader.TileMode.CLAMP));
+            canvas.drawRect(body.left, body.bottom - shH, body.right, body.bottom, fill);
+            fill.setShader(null);
+            canvas.restoreToCount(save);
+
+            // Crisp 1dp bezel stroke.
+            if (strokeColor != 0) {
+                stroke.setColor(strokeColor);
+                stroke.setStrokeWidth(1f * density);
+                canvas.drawRoundRect(body, r, r, stroke);
+            }
+        }
+
+        @Override
+        public void getOutline(Outline outline) {
+            Rect b = getBounds();
+            float r = Math.min(b.height() * 0.5f, radiusDp * density);
+            outline.setRoundRect(b, r);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            fill.setAlpha(alpha);
+            stroke.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            fill.setColorFilter(colorFilter);
+            stroke.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
     /**
@@ -196,15 +332,18 @@ public final class Ui {
         b.setText(label);
         b.setAllCaps(false);
         b.setTextSize(14);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         b.setTextColor(TEXT);
-        b.setBackground(pressable(c, ELEV, RADIUS_CONTROL, LINE, alpha(0xFFFFFFFF, 0x30)));
+        b.setBackground(skeuomorphic(c,
+                0xFF262D3D, 0xFF151924, 0xFF39435A,
+                0x2CFFFFFF, 0x260F172A, RADIUS_CONTROL, alpha(0xFFFFFFFF, 0x30)));
         b.setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 10));
-        b.setStateListAnimator(null);   // flat: no Material lift shadow
+        b.setStateListAnimator(null);   // pressFeel provides tactile scale
         // Material: 48dp minimum touch target on Android.
         b.setMinHeight(dp(c, 48));
         b.setMinWidth(dp(c, 48));
-        // Every button is built here, and accent()/danger() delegate to it, so
-        // wiring once gives the whole app the same haptic tick + 3D press feel.
+        // Every button is built here, and accent()/danger()/tinted() delegate to it,
+        // so wiring once gives the whole app the same haptic tick + tactile feel.
         wire(b, l);
         return b;
     }
@@ -269,17 +408,91 @@ public final class Ui {
 
     public static Button accent(Context c, String label, View.OnClickListener l) {
         Button b = button(c, label, l);
-        b.setTextColor(ON_ACCENT);
-        b.setTypeface(b.getTypeface(), Typeface.BOLD);
-        b.setBackground(pressable(c, ACCENT, RADIUS_CONTROL, 0, alpha(0xFF000000, 0x33)));
+        b.setTextColor(0xFFFFFFFF);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        b.setShadowLayer(dp(c, 1), 0, dp(c, 1), 0x44000000);
+        b.setBackground(skeuomorphic(c,
+                0xFF4F8FF7, 0xFF2563EB, 0xFF60A5FA,
+                0x66FFFFFF, 0x483B82F6, RADIUS_CONTROL, alpha(0xFFFFFFFF, 0x38)));
         return b;
     }
 
     public static Button danger(Context c, String label, View.OnClickListener l) {
         Button b = button(c, label, l);
         b.setTextColor(DANGER_TEXT);
-        b.setBackground(pressable(c, DANGER_BG, RADIUS_CONTROL, DANGER_EDGE, alpha(DANGER_RIPPLE, 0x44)));
+        b.setBackground(skeuomorphic(c,
+                0xFF68232A, 0xFF3E1418, 0xFF9F353E,
+                0x34FFFFFF, 0x38E5484D, RADIUS_CONTROL, alpha(DANGER_RIPPLE, 0x44)));
         return b;
+    }
+
+    /** Tinted skeuomorphic pill button (Lock, Unlock, category actions). */
+    public static Button tintedButton(Context c, String label, int tint, View.OnClickListener l) {
+        Button b = button(c, label, l);
+        applyTinted(b, tint);
+        return b;
+    }
+
+    /** Applies a tinted 3D skeuomorphic pill background to an existing Button. */
+    public static void applyTinted(Button b, int tint) {
+        Context c = b.getContext();
+        int top = blend(0xFF191D28, tint, 0.24f);
+        int bot = blend(0xFF10131C, tint, 0.10f);
+        b.setTextColor(tint);
+        b.setBackground(skeuomorphic(c, top, bot, alpha(tint, 0x7A),
+                alpha(tint, 0x44), alpha(tint, 0x33),
+                RADIUS_CONTROL, alpha(tint, 0x38)));
+    }
+
+    /** Styles a chip button (Access level, Connect via) using skeuomorphic pills. */
+    public static void applyChipStyle(Button b, boolean selected, int tint) {
+        Context c = b.getContext();
+        b.setAllCaps(false);
+        b.setTextSize(13);
+        if (selected) {
+            b.setTextColor(tint);
+            b.setTypeface(null, Typeface.BOLD);
+            int top = blend(0xFF191F2E, tint, 0.26f);
+            int bot = blend(0xFF101420, tint, 0.12f);
+            b.setBackground(skeuomorphic(c, top, bot, alpha(tint, 0x88),
+                    alpha(tint, 0x48), alpha(tint, 0x38), 16, alpha(tint, 0x38)));
+        } else {
+            b.setTextColor(DIM);
+            b.setTypeface(null, Typeface.NORMAL);
+            b.setBackground(skeuomorphic(c, 0xFF1B1F2A, 0xFF12151E, LINE,
+                    0x14FFFFFF, 0, 16, alpha(0xFFFFFFFF, 0x22)));
+        }
+    }
+
+    /** Row pairing a label/subtitle with a ThreeUI {@link SkeuomorphicToggle}. */
+    public static LinearLayout toggleRow(
+            Context c, String title, String subtitle, SkeuomorphicToggle toggle) {
+        LinearLayout r = row(c);
+        r.setPadding(0, dp(c, 4), 0, dp(c, 4));
+        LinearLayout left = column(c);
+        TextView t = text(c, title, 14, TEXT);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        left.addView(t);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = note(c, subtitle);
+            s.setPadding(0, dp(c, 2), 0, 0);
+            left.addView(s);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = dp(c, 10);
+        r.addView(left, lp);
+        r.addView(toggle);
+        return r;
+    }
+
+    private static int blend(int base, int overlay, float ratio) {
+        int br = Color.red(base), bg = Color.green(base), bb = Color.blue(base);
+        int or = Color.red(overlay), og = Color.green(overlay), ob = Color.blue(overlay);
+        return Color.rgb(
+                Math.round(br + (or - br) * ratio),
+                Math.round(bg + (og - bg) * ratio),
+                Math.round(bb + (ob - bb) * ratio));
     }
 
     public static LinearLayout column(Context c) {

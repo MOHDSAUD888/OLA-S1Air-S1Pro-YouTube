@@ -179,10 +179,7 @@ final class BmsControlTab implements Tab, Bus.Listener, CloudState.Listener {
     }
 
     private Button tintBtn(String label, int tint) {
-        Button b = Ui.button(activity, label, v -> deny(label));
-        b.setTextColor(tint);
-        b.setBackground(Ui.round(activity, Ui.alpha(tint, 0x14), 10, Ui.alpha(tint, 0x55)));
-        return b;
+        return Ui.tintedButton(activity, label, tint, v -> deny(label));
     }
 
     private Button plainBtn(String label) {
@@ -193,8 +190,7 @@ final class BmsControlTab implements Tab, Bus.Listener, CloudState.Listener {
     private Button cmdBtn(String label, int tint, String commandType, boolean confirm) {
         Button b = Ui.button(activity, label, v -> command(label, commandType, confirm));
         if (tint != 0) {
-            b.setTextColor(tint);
-            b.setBackground(Ui.round(activity, Ui.alpha(tint, 0x14), 10, Ui.alpha(tint, 0x55)));
+            Ui.applyTinted(b, tint);
         }
         return b;
     }

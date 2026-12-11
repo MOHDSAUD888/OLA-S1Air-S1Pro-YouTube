@@ -34,6 +34,7 @@ public final class HomeTab implements Tab {
     private final Ui.Stat rangeStat;
     private final Ui.Stat odoStat;
     private final TextView scooterBadge;
+    private final SkeuomorphicToggle alertsToggle;
     private boolean infoLoading;
     private dev.olatool.core.Addr.Target infoForTarget;
 
@@ -109,6 +110,16 @@ public final class HomeTab implements Tab {
         actRow.addView(Ui.space(activity, 0), fixed(8));
         actRow.addView(Ui.button(activity, "📍 Locate", v -> activity.openTrack()), weight());
         act.body.addView(actRow);
+        alertsToggle = new SkeuomorphicToggle(activity).labels("Alerts On", "Alerts Off");
+        alertsToggle.setChecked(Notify.enabled(activity), false);
+        alertsToggle.setOnCheckedChangeListener((t, on) -> {
+            Notify.setEnabled(activity, on);
+            Toast.makeText(activity,
+                    on ? "Battery & charge alerts enabled" : "Alerts muted",
+                    Toast.LENGTH_SHORT).show();
+        });
+        act.body.addView(Ui.toggleRow(activity, "Charge alerts",
+                "Low battery (≤15%) & full-charge alerts", alertsToggle), topMargin(10));
         body.addView(act.card);
         body.addView(Ui.space(activity, 10));
 
@@ -125,11 +136,7 @@ public final class HomeTab implements Tab {
     }
 
     private Button tint(String label, int color, View.OnClickListener l) {
-        Button b = Ui.button(activity, label, l);
-        b.setTextColor(color);
-        b.setBackground(Ui.round(activity, Ui.alpha(color, 0x18), Ui.RADIUS_CONTROL,
-                Ui.alpha(color, 0x55)));
-        return b;
+        return Ui.tintedButton(activity, label, color, l);
     }
 
     private void cloudCmd(String name, String type) {
@@ -224,6 +231,7 @@ public final class HomeTab implements Tab {
 
     @Override
     public void onShow() {
+        alertsToggle.setChecked(Notify.enabled(activity), false);
         handler.removeCallbacks(tick);
         handler.post(tick);
     }

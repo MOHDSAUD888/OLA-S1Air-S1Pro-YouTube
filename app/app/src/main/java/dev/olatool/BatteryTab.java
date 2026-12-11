@@ -32,7 +32,7 @@ public final class BatteryTab implements Tab {
     private final BmsCellPanel cellPanel;
     private final Ui.Kv imbalance;
     private final Ui.Kv mcuVolt;
-    private final Button liveButton;
+    private final SkeuomorphicToggle liveToggle;
 
     private final Ui.Kv soc;
     private final Ui.Kv soh;
@@ -85,8 +85,12 @@ public final class BatteryTab implements Tab {
         hint.setPadding(0, Ui.dp(activity, 4), 0, Ui.dp(activity, 10));
         body.addView(hint);
 
-        liveButton = Ui.accent(activity, "Stop live", v -> toggle());
-        body.addView(liveButton);
+        liveToggle = new SkeuomorphicToggle(activity).labels("Live Sync", "Paused");
+        liveToggle.setOnCheckedChangeListener((t, on) -> setLive(on));
+        LinearLayout liveCard = Ui.card(activity);
+        liveCard.addView(Ui.toggleRow(activity, "Live CAN telemetry",
+                "Real-time pack & 14S cell stream", liveToggle));
+        body.addView(liveCard);
 
         LinearLayout pack = Ui.card(activity);
         pack.addView(Ui.heading(activity, "Pack"));
@@ -218,7 +222,7 @@ public final class BatteryTab implements Tab {
         visible = true;
         bus.attach(listener);
         live = true;
-        liveButton.setText("Stop");
+        liveToggle.setChecked(true, false);
         if (bus.snapshot() != null) {
             render(bus.snapshot());
         } else {
@@ -232,9 +236,8 @@ public final class BatteryTab implements Tab {
         bus.detach(listener);
     }
 
-    private void toggle() {
-        live = !live;
-        liveButton.setText(live ? "Stop" : "Start live");
+    private void setLive(boolean on) {
+        live = on;
         if (live) {
             bus.attach(listener);
             if (bus.snapshot() != null) {

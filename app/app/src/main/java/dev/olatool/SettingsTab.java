@@ -149,17 +149,7 @@ public final class SettingsTab implements Tab {
     }
 
     private void styleAccChip(Button b, boolean selected) {
-        b.setAllCaps(false);
-        b.setTextSize(13);
-        if (selected) {
-            b.setTextColor(Ui.ACCENT);
-            b.setTypeface(null, android.graphics.Typeface.BOLD);
-            b.setBackground(Ui.round(activity, Ui.alpha(Ui.ACCENT, 0x1A), 10, Ui.alpha(Ui.ACCENT, 0x55)));
-        } else {
-            b.setTextColor(Ui.DIM);
-            b.setTypeface(null, android.graphics.Typeface.NORMAL);
-            b.setBackground(Ui.round(activity, Ui.CARD, 10, Ui.LINE));
-        }
+        Ui.applyChipStyle(b, selected, Ui.ACCENT);
     }
 
     private Button intentButton(String label, String action) {
