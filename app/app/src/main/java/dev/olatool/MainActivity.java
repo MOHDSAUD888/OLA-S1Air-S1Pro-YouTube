@@ -485,6 +485,10 @@ public final class MainActivity extends Activity {
         connPill.setMinHeight(Ui.dp(this, 36));
         connPill.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
         connPill.setOnClickListener(Ui.haptic(v -> setPanelOpen(!panelOpen)));
+        connPill.setOnLongClickListener(v -> {
+            showConnectionDetails();
+            return true;
+        });
         appBar.addView(connPill);
         header.addView(appBar);
 
@@ -541,6 +545,9 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         autoGap.leftMargin = Ui.dp(this, 8);
         modeRow.addView(autoChip, autoGap);
+        Button detailsChip = modeChip("\u2139 Details", this::showConnectionDetails);
+        styleModeChip(detailsChip, false);
+        modeRow.addView(detailsChip, autoGap);
         modeScroll.addView(modeRow);
         connPanel.addView(modeScroll);
 
@@ -949,6 +956,70 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Close", null)
                 .create();
         ref[0].show();
+    }
+
+    private void showConnectionDetails() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        LinearLayout box = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        box.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 4));
+
+        boolean live = conn.ready();
+        String typed = address != null ? address.getText().toString().trim() : "";
+
+        Ui.Kv statusKv = new Ui.Kv(this, "Status");
+        Ui.set(statusKv.value, live ? (conn.ipv6() ? "Connected (IPv6)" : "Connected (IPv4)") : "Not connected");
+        statusKv.value.setTextColor(live ? (conn.ipv6() ? Ui.ACCENT : Ui.WARN) : Ui.DIM);
+        box.addView(statusKv);
+
+        Ui.Kv targetKv = new Ui.Kv(this, "Target");
+        Ui.set(targetKv.value, live && conn.target() != null
+                ? conn.target().toString() : (typed.isEmpty() ? Ui.DASH : typed));
+        box.addView(targetKv);
+
+        Ui.Kv modeKv = new Ui.Kv(this, "Mode");
+        Ui.set(modeKv.value, MODE_DIRECT.equals(connMode) ? "Direct IP / IPv6" : "Auto (BSSID/ARP/MAC)");
+        box.addView(modeKv);
+
+        Ui.Kv safeKv = new Ui.Kv(this, "Customer mode");
+        Ui.set(safeKv.value, !live ? Ui.DASH
+                : (conn.ipv6() ? "Safe (IPv6 stays open)" : "Drops on Customer mode (IPv4)"));
+        box.addView(safeKv);
+
+        Ui.Kv noteKv = new Ui.Kv(this, "Path");
+        Ui.set(noteKv.value, live && !conn.note().isEmpty() ? conn.note() : Ui.DASH);
+        box.addView(noteKv);
+
+        final Ui.Kv scooterKv = new Ui.Kv(this, "Scooter");
+        Ui.set(scooterKv.value, live ? "Reading…" : Ui.DASH);
+        box.addView(scooterKv);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Connection details")
+                .setView(box)
+                .setPositiveButton("Reconnect", (d, w) -> onConnectClicked())
+                .setNegativeButton("Close", null);
+        if (live) {
+            b.setNeutralButton("Disconnect", (d, w) -> onDisconnect());
+        }
+        b.show();
+
+        if (live) {
+            conn.run(dev.olatool.core.VehicleInfo::load, (info, err) -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (err != null || info == null) {
+                    Ui.set(scooterKv.value, "Unavailable");
+                    return;
+                }
+                String model = info.model.isEmpty() ? "Ola S1" : info.model;
+                String os = info.moveOs.isEmpty() ? "" : " · " + info.moveOs;
+                Ui.set(scooterKv.value, model + os);
+            });
+        }
     }
 
     /** Fill the address, switch to Direct mode, and connect — for a saved target. */
