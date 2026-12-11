@@ -13,6 +13,7 @@ import android.widget.Toast;
 import java.util.Locale;
 
 import dev.olatool.core.Live;
+import dev.olatool.core.VehicleInfo;
 
 /**
  * Home dashboard — the scooter at a glance, modelled on the S1Mods landing: a
@@ -32,6 +33,9 @@ public final class HomeTab implements Tab {
     private final Ui.Stat speedStat;
     private final Ui.Stat rangeStat;
     private final Ui.Stat odoStat;
+    private final TextView scooterBadge;
+    private boolean infoLoading;
+    private dev.olatool.core.Addr.Target infoForTarget;
 
     private final android.os.Handler handler =
             new android.os.Handler(android.os.Looper.getMainLooper());
@@ -54,6 +58,12 @@ public final class HomeTab implements Tab {
 
         // --- Vehicle stats --------------------------------------------------
         Ui.Section veh = Ui.section(activity, "Vehicle", null);
+        scooterBadge = Ui.pill(activity, "", Ui.ACCENT);
+        scooterBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.bottomMargin = Ui.dp(activity, 8);
+        veh.body.addView(scooterBadge, sbLp);
         TextView chargeKey = Ui.text(activity, "STATE OF CHARGE", 10, Ui.DIM);
         chargeKey.setLetterSpacing(0.06f);
         veh.body.addView(chargeKey);
@@ -140,6 +150,7 @@ public final class HomeTab implements Tab {
     }
 
     private void refresh() {
+        refreshScooterBadge();
         Live.Snapshot s = bus != null ? bus.snapshot() : null;
         if (s == null) {
             return;
@@ -152,6 +163,33 @@ public final class HomeTab implements Tab {
         speedStat.value.setText(fmt(s.speedKph, 0));
         rangeStat.value.setText(fmt(s.rangeKm, 0));
         odoStat.value.setText(fmt(s.odoKm, 0));
+    }
+
+    private void refreshScooterBadge() {
+        if (conn == null || !conn.ready()) {
+            infoForTarget = null;
+            scooterBadge.setVisibility(View.GONE);
+            return;
+        }
+        dev.olatool.core.Addr.Target target = conn.target();
+        if (infoLoading || (infoForTarget != null && infoForTarget.equals(target))) {
+            return;
+        }
+        infoLoading = true;
+        infoForTarget = target;
+        conn.run(VehicleInfo::load, (info, err) -> {
+            infoLoading = false;
+            if (err != null || info == null || !conn.ready()) {
+                return;
+            }
+            String model = info.model.isEmpty() ? "Ola S1" : info.model;
+            String gen = info.generation.isEmpty() ? "" : " " + info.generation;
+            String os = info.moveOs.isEmpty() ? "" : " · " + info.moveOs;
+            Boolean supported = info.isMoveOsSupported();
+            int color = Boolean.FALSE.equals(supported) ? Ui.WARN : Ui.ACCENT;
+            scooterBadge.setVisibility(View.VISIBLE);
+            Ui.pill(scooterBadge, model + gen + os, color);
+        });
     }
 
     private static String fmt(double v, int decimals) {

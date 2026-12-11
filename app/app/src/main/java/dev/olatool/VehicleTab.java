@@ -83,9 +83,8 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
     /** Cached so render() never touches Conn; refreshed on show and each tick. */
     private boolean connected;
 
-    /** Controls card: result line and live RAM readout. */
+    /** Controls card: result line. */
     private TextView controlResult;
-    private TextView ramValue;
 
     VehicleTab(Activity activity, Conn conn, Bus bus) {
         this.activity = activity;
@@ -219,19 +218,6 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
         controlResult = Ui.text(activity, "", 12, Ui.DIM);
         controlResult.setPadding(0, dp(8), 0, 0);
         controls.body.addView(controlResult);
-
-        LinearLayout ramRow = Ui.row(activity);
-        ramRow.setGravity(Gravity.CENTER_VERTICAL);
-        ramValue = Ui.text(activity, "RAM  —", 12, Ui.TEXT);
-        ramValue.setTypeface(Typeface.MONOSPACE);
-        ramRow.addView(ramValue, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        ramRow.addView(Ui.button(activity, "RAM", v -> refreshRam()));
-        LinearLayout.LayoutParams ramLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        ramLp.topMargin = dp(8);
-        controls.body.addView(ramRow, ramLp);
 
         body.addView(controls.card, margin());
 
@@ -581,22 +567,6 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
             } else {
                 Ui.set(controlResult, "Dashboard home active.");
                 controlResult.setTextColor(Ui.ACCENT);
-            }
-        });
-    }
-
-    private void refreshRam() {
-        if (conn == null || !conn.ready()) {
-            Ui.set(ramValue, "RAM  connect first");
-            return;
-        }
-        Ui.set(ramValue, "RAM  reading…");
-        conn.run(Rpc::ramInfo, (ram, err) -> {
-            if (err != null || ram == null) {
-                Ui.set(ramValue, "RAM  unavailable");
-            } else {
-                Ui.set(ramValue, "RAM  " + ram.usedMb + " / " + ram.totalMb
-                        + " MB used · " + ram.freeMb + " free");
             }
         });
     }
