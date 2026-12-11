@@ -1,9 +1,14 @@
 package dev.olatool;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -56,6 +61,20 @@ public final class LogTab implements Tab {
 
         status = Ui.text(activity, "Waiting for the first frame ...", 13, Ui.DIM);
         body.addView(status);
+
+        LinearLayout csvRow = Ui.row(activity);
+        LinearLayout.LayoutParams w = new LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gap.leftMargin = Ui.dp(activity, 8);
+        csvRow.addView(Ui.accent(activity, "Share CSV", v -> shareCsv()), w);
+        csvRow.addView(Ui.button(activity, "Copy CSV", v -> copyCsv()), gap);
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        crLp.topMargin = Ui.dp(activity, 10);
+        body.addView(csvRow, crLp);
 
         body.addView(Ui.heading(activity, "Busiest ids"));
         busiest = Ui.codeBlock(Ui.text(activity, "-", 11, Ui.TEXT));
@@ -153,6 +172,77 @@ public final class LogTab implements Tab {
             }
         }
         return sb.toString();
+    }
+
+    private void copyCsv() {
+        String csv = buildCsv();
+        if (csv == null) {
+            Toast.makeText(activity, "No telemetry frames captured yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Pegasus CAN CSV", csv));
+            Toast.makeText(activity, "CAN telemetry CSV copied.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareCsv() {
+        String csv = buildCsv();
+        if (csv == null) {
+            Toast.makeText(activity, "No telemetry frames captured yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Pegasus CAN telemetry CSV");
+        send.putExtra(Intent.EXTRA_TEXT, csv);
+        try {
+            activity.startActivity(Intent.createChooser(send, "Export CAN telemetry CSV"));
+        } catch (Exception e) {
+            copyCsv();
+        }
+    }
+
+    private String buildCsv() {
+        Live live = bus.live();
+        Live.Snapshot s = bus.snapshot();
+        List<Live.Entry> entries = live == null ? null : live.log();
+        if ((entries == null || entries.isEmpty()) && s == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(4096);
+        if (s != null) {
+            sb.append("# snapshot_soc_pct,soh_pct,speed_kph,range_km,odo_km,pack_v,pack_a,pack_c,motor_c\n");
+            sb.append("# ").append(num(s.soc)).append(',').append(num(s.soh))
+                    .append(',').append(num(s.speedKph)).append(',').append(num(s.rangeKm))
+                    .append(',').append(num(s.odoKm)).append(',').append(num(s.packV))
+                    .append(',').append(num(s.packA)).append(',').append(num(s.packC))
+                    .append(',').append(num(s.motorC)).append('\n');
+        }
+        sb.append("timestamp_ms,time,can_id,message,hex\n");
+        if (entries != null) {
+            for (Live.Entry entry : entries) {
+                sb.append(entry.at).append(',')
+                        .append(csvCell(clock.format(new Date(entry.at)))).append(',')
+                        .append(String.format(Locale.ROOT, "0x%03X", entry.id)).append(',')
+                        .append(csvCell(entry.name)).append(',')
+                        .append(csvCell(entry.hex)).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String num(double v) {
+        return Double.isNaN(v) ? "" : String.format(Locale.ROOT, "%.2f", v);
+    }
+
+    private static String csvCell(String s) {
+        if (s == null) {
+            return "";
+        }
+        String clean = s.replace("\"", "\"\"");
+        return clean.contains(",") || clean.contains("\"") ? "\"" + clean + "\"" : clean;
     }
 
     private static String trim(String text, int max) {
