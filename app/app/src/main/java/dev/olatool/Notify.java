@@ -17,6 +17,7 @@ public final class Notify {
 
     private static final String PREFS = "ola";
     private static final String KEY_ON = "notify_on";
+    private static final String KEY_TARGET = "notify_charge_target";
     private static final String KEY_LAST_LOW = "notify_last_low";   // soc bucket already warned
     private static final String KEY_WAS_FULL = "notify_was_full";
     private static final String CHANNEL = "ola_cloud";
@@ -36,6 +37,15 @@ public final class Notify {
         if (on) {
             ensureChannel(c);
         }
+    }
+
+    public static int chargeTarget(Context c) {
+        return prefs(c).getInt(KEY_TARGET, 99);
+    }
+
+    public static void setChargeTarget(Context c, int pct) {
+        int clamped = Math.max(50, Math.min(100, pct));
+        prefs(c).edit().putInt(KEY_TARGET, clamped).putBoolean(KEY_WAS_FULL, false).apply();
     }
 
     /** Checks a fresh snapshot and fires an alert when a threshold is crossed. */
@@ -58,12 +68,14 @@ public final class Notify {
             p.edit().putBoolean(KEY_LAST_LOW, false).apply();
         }
 
-        // Charge complete — fire once on the full edge.
-        boolean full = charging && soc >= 99;
+        // Charge target reached — fire once on the target edge.
+        int target = chargeTarget(c);
+        boolean full = charging && soc >= target;
         if (full && !p.getBoolean(KEY_WAS_FULL, false)) {
-            show(c, ID_FULL, "Scooter fully charged", soc + "% — charging done.");
+            String title = target >= 99 ? "Scooter fully charged" : "Charge target reached";
+            show(c, ID_FULL, title, soc + "% reached (target " + target + "%).");
             p.edit().putBoolean(KEY_WAS_FULL, true).apply();
-        } else if (!charging || soc < 95) {
+        } else if (!charging || soc < Math.max(0, target - 5)) {
             p.edit().putBoolean(KEY_WAS_FULL, false).apply();
         }
     }

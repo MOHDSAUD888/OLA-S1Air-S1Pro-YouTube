@@ -221,15 +221,47 @@ public final class CloudTab implements Tab {
     // -------------------------------------------------------------- behaviour
 
     private String alertsLabel() {
-        return Notify.enabled(ctx) ? "Alerts: on" : "Alerts: off";
+        if (!Notify.enabled(ctx)) {
+            return "Alerts: off";
+        }
+        int t = Notify.chargeTarget(ctx);
+        return "Alerts: " + (t >= 99 ? "Full" : t + "%");
     }
 
     private void toggleAlerts() {
-        boolean on = !Notify.enabled(ctx);
-        Notify.setEnabled(ctx, on);
-        alertsButton.setText(alertsLabel());
-        setStatus(on ? "Alerts on — low battery and charge-complete."
-                : "Alerts off.", on ? Ui.ACCENT : Ui.DIM);
+        final String[] labels = {
+                "Off",
+                "On — notify at 80%",
+                "On — notify at 90%",
+                "On — notify at 95%",
+                "On — notify when full (99%)"
+        };
+        final int[] targets = {0, 80, 90, 95, 99};
+        int cur = Notify.enabled(ctx) ? Notify.chargeTarget(ctx) : 0;
+        int checked = 0;
+        for (int i = 1; i < targets.length; i++) {
+            if (cur == targets[i]) {
+                checked = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(ctx)
+                .setTitle("Battery & charge alerts")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    if (which == 0) {
+                        Notify.setEnabled(ctx, false);
+                        setStatus("Alerts off.", Ui.DIM);
+                    } else {
+                        Notify.setEnabled(ctx, true);
+                        Notify.setChargeTarget(ctx, targets[which]);
+                        setStatus("Alerts on — low battery (<=15%) and charge target "
+                                + targets[which] + "%.", Ui.ACCENT);
+                    }
+                    alertsButton.setText(alertsLabel());
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void syncCredState() {

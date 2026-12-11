@@ -119,6 +119,7 @@ public final class CloudState {
             if (s != null && s.ok) {
                 latest = s;
                 latestAt = System.currentTimeMillis();
+                Notify.onStatus(app, s);
             }
             ui.post(() -> {
                 for (Listener l : listeners) {
