@@ -48,9 +48,9 @@ public final class SkeuomorphicToggle extends View {
     private static final int TRACK_BOTTOM_HILITE_ON = 0xFF93C5FD;
     private static final int TRACK_BOTTOM_HILITE_OFF = 0xFF94A3B8;
 
-    private static final int THUMB_TOP_ON = 0xFFF1F5F9;
-    private static final int THUMB_BOT_ON = 0xFFCBD5E1;
-    private static final int THUMB_TOP_OFF = 0xFFCBD5E1;
+    private static final int THUMB_TOP_ON = 0xFFFFFFFF;
+    private static final int THUMB_BOT_ON = 0xFFE2E8F0;
+    private static final int THUMB_TOP_OFF = 0xFFE2E8F0;
     private static final int THUMB_BOT_OFF = 0xFF94A3B8;
     private static final int THUMB_BORDER = 0xFF64748B;
     private static final int THUMB_TEXT_ON = 0xFF0F172A;
@@ -239,6 +239,7 @@ public final class SkeuomorphicToggle extends View {
         // 3. Recessed track gradient fill.
         int trackTop = lerpColor(TRACK_OFF_TOP, TRACK_ON_TOP, p);
         int trackBot = lerpColor(TRACK_OFF_BOT, TRACK_ON_BOT, p);
+        paint.setAlpha(255);
         paint.setShader(new LinearGradient(
                 0, trackRect.top, 0, trackRect.bottom,
                 trackTop, trackBot, Shader.TileMode.CLAMP));
@@ -308,9 +309,10 @@ public final class SkeuomorphicToggle extends View {
             canvas.drawRoundRect(glowRect, thumbR, thumbR, paint);
         }
 
-        // Thumb metallic top-to-bottom fill.
+        // Thumb metallic top-to-bottom fill (reset alpha after soft drop shadow).
         int thumbTopC = lerpColor(THUMB_TOP_OFF, THUMB_TOP_ON, p);
         int thumbBotC = lerpColor(THUMB_BOT_OFF, THUMB_BOT_ON, p);
+        paint.setAlpha(255);
         paint.setShader(new LinearGradient(
                 0, thumbRect.top, 0, thumbRect.bottom,
                 thumbTopC, thumbBotC, Shader.TileMode.CLAMP));
@@ -322,6 +324,7 @@ public final class SkeuomorphicToggle extends View {
         thumbClip.addRoundRect(thumbRect, thumbR, thumbR, Path.Direction.CW);
         int saveThumb = canvas.save();
         canvas.clipPath(thumbClip);
+        paint.setAlpha(255);
         paint.setShader(new LinearGradient(
                 0, thumbRect.top, 0, thumbRect.top + dp(5),
                 0xEEFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));

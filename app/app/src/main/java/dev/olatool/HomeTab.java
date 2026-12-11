@@ -104,11 +104,11 @@ public final class HomeTab implements Tab {
                 "Lock / Unlock go over the Ola cloud (set the token in the Cloud tab)."));
         LinearLayout actRow = Ui.row(activity);
         actRow.setPadding(0, Ui.dp(activity, 10), 0, 0);
-        actRow.addView(tint("🔒 Lock", Ui.WARN, v -> cloudCmd("Lock", "LOCK_COMMAND")), weight());
+        actRow.addView(compact(tint("🔒 Lock", Ui.WARN, v -> cloudCmd("Lock", "LOCK_COMMAND"))), weight());
         actRow.addView(Ui.space(activity, 0), fixed(8));
-        actRow.addView(tint("🔓 Unlock", Ui.ACCENT, v -> cloudCmd("Unlock", "UNLOCK_COMMAND")), weight());
+        actRow.addView(compact(tint("🔓 Unlock", Ui.ACCENT, v -> cloudCmd("Unlock", "UNLOCK_COMMAND"))), weight());
         actRow.addView(Ui.space(activity, 0), fixed(8));
-        actRow.addView(Ui.button(activity, "📍 Locate", v -> activity.openTrack()), weight());
+        actRow.addView(compact(Ui.button(activity, "📍 Locate", v -> activity.openTrack())), weight());
         act.body.addView(actRow);
         alertsToggle = new SkeuomorphicToggle(activity).labels("Alerts On", "Alerts Off");
         alertsToggle.setChecked(Notify.enabled(activity), false);
@@ -137,6 +137,14 @@ public final class HomeTab implements Tab {
 
     private Button tint(String label, int color, View.OnClickListener l) {
         return Ui.tintedButton(activity, label, color, l);
+    }
+
+    private Button compact(Button b) {
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setPadding(Ui.dp(activity, 8), b.getPaddingTop(),
+                Ui.dp(activity, 8), b.getPaddingBottom());
+        return b;
     }
 
     private void cloudCmd(String name, String type) {
