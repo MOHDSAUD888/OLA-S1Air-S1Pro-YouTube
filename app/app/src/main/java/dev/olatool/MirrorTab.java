@@ -1,5 +1,6 @@
 package dev.olatool;
 
+import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
@@ -7,14 +8,19 @@ import android.media.MediaMuxer;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.PixelCopy;
 import android.util.Base64;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -61,7 +67,6 @@ public final class MirrorTab implements Tab {
     private static final int DASH_H = 480;
     private static final int BITRATE = 2_500_000;
     private static final int RECONNECT_LIMIT = 8;
-    private static final int STREAM_TIMEOUT_MS = 5_000;
     private static final String NAV = "com.olaelectric.olaevnavigation/"
             + "com.olaelectric.navigation.screens.main.presentation.view.MainActivity";
     private static final String HMI_COMP = "com.olaelectric.hmiclient/.MainActivity";
@@ -84,6 +89,9 @@ public final class MirrorTab implements Tab {
     private volatile Addr.Target activeTarget;
     private volatile Socket socket;
     private volatile DataOutputStream control;
+    private volatile MediaCodec activeDecoder;
+    private volatile Surface fullscreenSurface;
+    private Dialog fullscreenDialog;
     private Thread netThread;
 
     private int dashW = DASH_W;
@@ -130,9 +138,20 @@ public final class MirrorTab implements Tab {
         status = Ui.note(activity, "Idle.");
         body.addView(status, topMargin(8));
 
-        surfaceView = new SurfaceView(activity);
+        surfaceView = new SurfaceView(activity) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int w = MeasureSpec.getSize(widthMeasureSpec);
+                if (w > 0 && dashW > 0 && dashH > 0) {
+                    int h = Math.round(w * (float) dashH / (float) dashW);
+                    setMeasuredDimension(w, h);
+                } else {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                }
+            }
+        };
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 260));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sp.topMargin = Ui.dp(activity, 12);
         surfaceView.setLayoutParams(sp);
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
@@ -149,7 +168,7 @@ public final class MirrorTab implements Tab {
             @Override
             public void surfaceDestroyed(SurfaceHolder h) {
                 surfaceReady = false;
-                if (running) {
+                if (running && fullscreenSurface == null) {
                     surfacePaused = true;
                     closeSocketOnly();
                 }
@@ -200,12 +219,14 @@ public final class MirrorTab implements Tab {
         volRow.addView(Ui.button(activity, "Vol +", v -> key(KEY_VOL_UP)), weight());
         body.addView(volRow, topMargin(8));
 
-        // --- Capture: screenshot + MP4 record ------------------------------
+        // --- Capture: screenshot + MP4 record + Fullscreen ------------------
         LinearLayout capRow = Ui.row(activity);
-        capRow.addView(Ui.button(activity, "📷 Screenshot", v -> screenshot()), weight());
+        capRow.addView(Ui.button(activity, "📷 Snap", v -> screenshot()), weight());
         capRow.addView(Ui.space(activity, 0), fixed(8));
         recButton = Ui.button(activity, "⏺ Record", v -> toggleRecord());
         capRow.addView(recButton, weight());
+        capRow.addView(Ui.space(activity, 0), fixed(8));
+        capRow.addView(Ui.button(activity, "⛶ Full", v -> openFullscreen()), weight());
         body.addView(capRow, topMargin(12));
 
         // --- Type text into the dash (e.g. a YouTube search) ---------------
@@ -347,9 +368,13 @@ public final class MirrorTab implements Tab {
         });
     }
 
+    private boolean hasSurface() {
+        return surfaceReady || fullscreenSurface != null;
+    }
+
     private void launchNetThread(Addr.Target target) {
         synchronized (netLock) {
-            if (!running || !surfaceReady || streamActive || target == null) {
+            if (!running || !hasSurface() || streamActive || target == null) {
                 return;
             }
             streamActive = true;
@@ -388,10 +413,12 @@ public final class MirrorTab implements Tab {
     }
 
     private void launchAgent(dev.olatool.core.Rpc rpc) {
-        // Kill any stale agent, then write a launcher script via base64 so
-        // Rpc.shell's ${IFS} replacement never corrupts > / 2> filenames.
-        safeShell(rpc, "pkill -f dev.olatool.mirror.Agent", 8_000);
-        String launchScript = "setsid env CLASSPATH=" + REMOTE_APK
+        // Kill the exact previous PID + fallback pkill, then write a clean
+        // launcher script via base64 so Rpc.shell ${IFS} never breaks redirects.
+        String launchScript = "if [ -f /data/local/tmp/mirror.pid ]; then "
+                + "kill -9 $(cat /data/local/tmp/mirror.pid) 2>/dev/null; fi\n"
+                + "pkill -f dev.olatool.mirror.Agent 2>/dev/null\n"
+                + "setsid env CLASSPATH=" + REMOTE_APK
                 + " app_process / dev.olatool.mirror.Agent "
                 + PORT + " " + DASH_W + " " + DASH_H + " " + BITRATE
                 + " >/data/local/tmp/mirror.out 2>/data/local/tmp/mirror.err </dev/null &\n";
@@ -432,7 +459,7 @@ public final class MirrorTab implements Tab {
     private void streamLoop(Addr.Target target) {
         int failStreak = 0;
         try {
-            while (running && surfaceReady) {
+            while (running && hasSurface()) {
                 boolean decodedAny = false;
                 try {
                     decodedAny = streamOnce(target);
@@ -441,7 +468,7 @@ public final class MirrorTab implements Tab {
                     }
                 } catch (Exception e) {
                     closeSocketOnly();
-                    if (!running || !surfaceReady) {
+                    if (!running || !hasSurface()) {
                         break;
                     }
                     failStreak++;
@@ -500,7 +527,7 @@ public final class MirrorTab implements Tab {
             InetSocketAddress dest = new InetSocketAddress(
                     InetAddress.getByName(target.host), PORT);
             Exception last = null;
-            for (int attempt = 0; attempt < 10 && running && surfaceReady; attempt++) {
+            for (int attempt = 0; attempt < 10 && running && hasSurface(); attempt++) {
                 try {
                     s = new Socket();
                     s.connect(dest, 1500);
@@ -511,7 +538,7 @@ public final class MirrorTab implements Tab {
                     Thread.sleep(400);
                 }
             }
-            if (!running || !surfaceReady) {
+            if (!running || !hasSurface()) {
                 try { s.close(); } catch (Exception ignored) { }
                 return false;
             }
@@ -520,26 +547,35 @@ public final class MirrorTab implements Tab {
             }
             s.setTcpNoDelay(true);
             s.setKeepAlive(true);
-            s.setSoTimeout(STREAM_TIMEOUT_MS);
+            s.setSoTimeout(0);   // No 5-6s cap: idle dash screens stay alive cleanly
             socket = s;
             control = new DataOutputStream(s.getOutputStream());
             DataInputStream in = new DataInputStream(s.getInputStream());
 
             dashW = in.readInt();
             dashH = in.readInt();
-            conn.post(() -> status.setText("Live " + dashW + "x" + dashH + " — touch to control."));
+            conn.post(() -> {
+                surfaceView.requestLayout();
+                status.setText("Live " + dashW + "x" + dashH + " — touch to control.");
+            });
 
+            Surface targetSurface = fullscreenSurface != null
+                    ? fullscreenSurface : surfaceView.getHolder().getSurface();
             decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             MediaFormat format = MediaFormat.createVideoFormat(
                     MediaFormat.MIMETYPE_VIDEO_AVC, dashW, dashH);
-            decoder.configure(format, surfaceView.getHolder().getSurface(), null, 0);
+            decoder.configure(format, targetSurface, null, 0);
             decoder.start();
+            activeDecoder = decoder;
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             long ptsUs = 0;
-            while (running && surfaceReady) {
+            while (running && (surfaceReady || fullscreenSurface != null)) {
                 int len = in.readInt();
                 int flags = in.readUnsignedByte();
+                if (len <= 0) {
+                    continue;   // keepalive heartbeat packet from Agent
+                }
                 byte[] data = new byte[len];
                 in.readFully(data);
 
@@ -567,6 +603,7 @@ public final class MirrorTab implements Tab {
             }
             return decodedAny;
         } finally {
+            activeDecoder = null;
             closeSocketOnly();
             if (decoder != null) {
                 try { decoder.stop(); } catch (Exception ignored) { }
@@ -628,6 +665,116 @@ public final class MirrorTab implements Tab {
     }
 
     // ------------------------------------------------------------ extra tools
+
+    /** Opens a dark edge-to-edge dialog with proportional SurfaceView and touch. */
+    private void openFullscreen() {
+        if (!running) {
+            status.setText("Start the mirror first.");
+            return;
+        }
+        Dialog d = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        LinearLayout root = Ui.column(activity);
+        root.setBackgroundColor(0xFF000000);
+        root.setGravity(Gravity.CENTER);
+
+        LinearLayout top = Ui.row(activity);
+        top.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 10), Ui.dp(activity, 12), Ui.dp(activity, 10));
+        TextView title = Ui.text(activity, "Dash Mirror (" + dashW + "×" + dashH + ")", 14, Ui.TEXT);
+        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(Ui.danger(activity, "✕ Exit", v -> d.dismiss()));
+        root.addView(top, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        SurfaceView fullView = new SurfaceView(activity) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int maxW = MeasureSpec.getSize(widthMeasureSpec);
+                int maxH = MeasureSpec.getSize(heightMeasureSpec);
+                if (maxW > 0 && maxH > 0 && dashW > 0 && dashH > 0) {
+                    float aspect = (float) dashW / (float) dashH;
+                    int w = maxW;
+                    int h = Math.round(w / aspect);
+                    if (h > maxH) {
+                        h = maxH;
+                        w = Math.round(h * aspect);
+                    }
+                    setMeasuredDimension(w, h);
+                } else {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                }
+            }
+        };
+        fullView.setKeepScreenOn(true);
+        fullView.setOnTouchListener(this::onTouch);
+        fullView.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override
+            public void surfaceCreated(SurfaceHolder holder) {
+                fullscreenSurface = holder.getSurface();
+                MediaCodec dec = activeDecoder;
+                if (dec != null) {
+                    try {
+                        dec.setOutputSurface(fullscreenSurface);
+                    } catch (Exception e) {
+                        closeSocketOnly();
+                    }
+                }
+            }
+
+            @Override
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            }
+
+            @Override
+            public void surfaceDestroyed(SurfaceHolder holder) {
+                fullscreenSurface = null;
+                MediaCodec dec = activeDecoder;
+                if (dec != null && surfaceReady) {
+                    try {
+                        dec.setOutputSurface(surfaceView.getHolder().getSurface());
+                    } catch (Exception e) {
+                        closeSocketOnly();
+                    }
+                }
+            }
+        });
+
+        FrameLayout stage = new FrameLayout(activity);
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+        stage.addView(fullView, fp);
+        root.addView(stage, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout nav = Ui.row(activity);
+        nav.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 8), Ui.dp(activity, 12), Ui.dp(activity, 14));
+        nav.addView(Ui.button(activity, "Back", v -> key(KEY_BACK)), weight());
+        nav.addView(Ui.space(activity, 0), fixed(8));
+        nav.addView(Ui.button(activity, "Home", v -> key(KEY_HOME)), weight());
+        nav.addView(Ui.space(activity, 0), fixed(8));
+        nav.addView(Ui.accent(activity, "YouTube", v -> ytOpen()), weight());
+        nav.addView(Ui.space(activity, 0), fixed(8));
+        nav.addView(Ui.button(activity, "Wake", v -> wakeDash()), weight());
+        root.addView(nav, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        d.setOnDismissListener(dialog -> {
+            fullscreenSurface = null;
+            MediaCodec dec = activeDecoder;
+            if (dec != null && surfaceReady) {
+                try {
+                    dec.setOutputSurface(surfaceView.getHolder().getSurface());
+                } catch (Exception e) {
+                    closeSocketOnly();
+                }
+            }
+        });
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        fullscreenDialog = d;
+        d.show();
+    }
 
     /** Send typed text to the dash — e.g. into a YouTube search box. */
     private void sendText() {
@@ -845,6 +992,11 @@ public final class MirrorTab implements Tab {
         running = false;
         surfacePaused = false;
         activeTarget = null;
+        if (fullscreenDialog != null && fullscreenDialog.isShowing()) {
+            fullscreenDialog.dismiss();
+        }
+        fullscreenDialog = null;
+        fullscreenSurface = null;
         surfaceView.setKeepScreenOn(false);
         closeSocketOnly();
         startButton.setEnabled(true);

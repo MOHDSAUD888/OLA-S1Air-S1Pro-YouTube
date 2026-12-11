@@ -15,11 +15,13 @@ import android.view.Surface;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 
 /**
  * On-dash screen agent. Run as root via app_process (not installed), so the
@@ -68,7 +70,8 @@ public final class Agent {
     }
 
     private void serve(int port, int width, int height, int bitrate) throws Exception {
-        // SO_REUSEADDR before bind: an immediate relaunch (after the app pkills
+        writePid();
+        // SO_REUSEADDR before bind: an immediate relaunch (after stopping
         // the old agent) would otherwise fail while the port is in TIME_WAIT.
         ServerSocket server = new ServerSocket();
         server.setReuseAddress(true);
@@ -94,6 +97,8 @@ public final class Agent {
     private void session(Socket socket, int width, int height, int bitrate) throws Exception {
         DataOutputStream out = new DataOutputStream(socket.getOutputStream());
         DataInputStream in = new DataInputStream(socket.getInputStream());
+        final Object outLock = new Object();
+        final long[] lastWriteMs = {SystemClock.uptimeMillis()};
         out.writeInt(width);
         out.writeInt(height);
         out.flush();
@@ -124,6 +129,30 @@ public final class Agent {
         control.setDaemon(true);
         control.start();
 
+        // When the dash is static, the hardware encoder stops outputting buffers;
+        // send a 5-byte keepalive packet (len=0, flags=0x80) every 2.5s so Wi-Fi stays active.
+        Thread heartbeat = new Thread(() -> {
+            try {
+                while (!socket.isClosed()) {
+                    Thread.sleep(2500);
+                    long idle = SystemClock.uptimeMillis() - lastWriteMs[0];
+                    if (idle >= 2400) {
+                        synchronized (outLock) {
+                            if (socket.isClosed()) break;
+                            out.writeInt(0);
+                            out.writeByte(0x80);
+                            out.flush();
+                            lastWriteMs[0] = SystemClock.uptimeMillis();
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                try { socket.close(); } catch (Exception ignored2) { }
+            }
+        }, "heartbeat");
+        heartbeat.setDaemon(true);
+        heartbeat.start();
+
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         try {
             while (true) {
@@ -138,10 +167,13 @@ public final class Agent {
                         int flags = 0;
                         if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) flags |= 1;
                         if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) flags |= 2;
-                        out.writeInt(data.length);
-                        out.writeByte(flags);
-                        out.write(data);
-                        out.flush();
+                        synchronized (outLock) {
+                            out.writeInt(data.length);
+                            out.writeByte(flags);
+                            out.write(data);
+                            out.flush();
+                            lastWriteMs[0] = SystemClock.uptimeMillis();
+                        }
                     }
                     codec.releaseOutputBuffer(index, false);
                 }
@@ -187,8 +219,8 @@ public final class Agent {
         int motion;
         switch (action) {
             case 0: motion = MotionEvent.ACTION_DOWN; downTime = now; break;
-            case 1: motion = MotionEvent.ACTION_UP; break;
-            default: motion = MotionEvent.ACTION_MOVE; break;
+            case 1: motion = MotionEvent.ACTION_UP; if (downTime <= 0) downTime = now; break;
+            default: motion = MotionEvent.ACTION_MOVE; if (downTime <= 0) downTime = now; break;
         }
         MotionEvent ev = MotionEvent.obtain(downTime, now, motion, x, y, 0);
         ev.setSource(SOURCE_TOUCHSCREEN);
@@ -229,6 +261,13 @@ public final class Agent {
         try {
             Class.forName("android.view.SurfaceControl")
                     .getMethod("destroyDisplay", IBinder.class).invoke(null, display);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void writePid() {
+        try (FileOutputStream fos = new FileOutputStream("/data/local/tmp/mirror.pid")) {
+            fos.write((android.os.Process.myPid() + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {
         }
     }
