@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import dev.olatool.core.Rpc;
+
 /**
  * App &amp; Module manager — self-service control over installed apps and their
  * components, so routine fixes (disabling a stuck overlay service, force-stopping
@@ -61,6 +63,11 @@ public final class AppsTab implements Tab {
     private final EditText pkgBox;
     private final EditText compBox;
     private final LinearLayout listBox;
+    private final TextView ramStatus;
+    private final Ui.Stat ramTotal;
+    private final Ui.Stat ramUsed;
+    private final Ui.Stat ramFree;
+    private boolean ramLoading;
 
     public AppsTab(MainActivity activity, Conn conn) {
         this.activity = activity;
@@ -71,6 +78,32 @@ public final class AppsTab implements Tab {
         body.addView(Ui.pageTitle(activity, "App & Module manager",
                 "Control installed apps and their individual services/receivers "
                         + "from the dash — no shell needed."));
+
+        // --- Head unit live RAM card --------------------------------------
+        Ui.Section ramCard = Ui.section(activity, "Head unit live RAM", null);
+        LinearLayout ramHead = Ui.row(activity);
+        ramHead.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        ramStatus = Ui.text(activity, "Connect to inspect /proc/meminfo.", 12, Ui.DIM);
+        ramHead.addView(ramStatus, new LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ramHead.addView(Ui.button(activity, "Refresh", v -> refreshRam(true)));
+        ramCard.body.addView(ramHead);
+
+        LinearLayout ramStats = Ui.row(activity);
+        ramStats.setPadding(0, Ui.dp(activity, 10), 0, 0);
+        ramTotal = new Ui.Stat(activity, "Total");
+        ramTotal.unit("MB");
+        ramUsed = new Ui.Stat(activity, "Used");
+        ramUsed.unit("MB");
+        ramFree = new Ui.Stat(activity, "Free");
+        ramFree.unit("MB");
+        ramStats.addView(ramTotal, weight());
+        ramStats.addView(Ui.space(activity, 0), fixed(8));
+        ramStats.addView(ramUsed, weight());
+        ramStats.addView(Ui.space(activity, 0), fixed(8));
+        ramStats.addView(ramFree, weight());
+        ramCard.body.addView(ramStats);
+        body.addView(ramCard.card, topMargin(10));
 
         // --- Pick an app --------------------------------------------------
         pkgBox = input("package name, e.g. dev.olatube");
@@ -362,6 +395,47 @@ public final class AppsTab implements Tab {
         return lp;
     }
 
+    private void refreshRam(boolean manual) {
+        if (ramLoading) {
+            return;
+        }
+        if (conn == null || !conn.ready()) {
+            if (manual) {
+                ramStatus.setText("Connect to the scooter first.");
+                ramStatus.setTextColor(Ui.WARN);
+            }
+            return;
+        }
+        ramLoading = true;
+        ramStatus.setText("Reading /proc/meminfo…");
+        ramStatus.setTextColor(Ui.DIM);
+        conn.run(Rpc::ramInfo, (ram, err) -> {
+            ramLoading = false;
+            if (err != null || ram == null) {
+                ramStatus.setText(err != null ? "RAM read failed: " + err.getMessage() : "RAM unavailable.");
+                ramStatus.setTextColor(Ui.WARN);
+                return;
+            }
+            ramTotal.set(String.valueOf(ram.totalMb));
+            ramUsed.set(String.valueOf(ram.usedMb));
+            int color;
+            String label;
+            if (ram.freeMb >= 200) {
+                color = Ui.ACCENT;
+                label = "\u25CF Optimal free memory (\u2265 200 MB)";
+            } else if (ram.freeMb >= 150) {
+                color = Ui.WARN;
+                label = "\u25B2 Moderate memory (150\u2013199 MB)";
+            } else {
+                color = Ui.BAD;
+                label = "\u26A0 Critical low memory (< 150 MB)";
+            }
+            ramFree.set(String.valueOf(ram.freeMb), color);
+            ramStatus.setText(label);
+            ramStatus.setTextColor(color);
+        });
+    }
+
     @Override
     public View view() {
         return page;
@@ -369,6 +443,9 @@ public final class AppsTab implements Tab {
 
     @Override
     public void onShow() {
+        if (conn != null && conn.ready()) {
+            refreshRam(false);
+        }
     }
 
     @Override
