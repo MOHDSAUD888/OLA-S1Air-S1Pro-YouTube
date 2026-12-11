@@ -48,6 +48,11 @@ public final class AdbTab implements Tab {
     private static final String NAV_URL = REL + "s1mods-apks/Pegasus-S1Nav.apk";
     private static final String AA_URL = REL + "s1mods-apks/Pegasus-AndroidAuto.apk";
     private static final String CP_URL = REL + "s1mods-apks/Pegasus-CarPlay.apk";
+    private static final String ST_API =
+            "https://api.github.com/repos/yuliskov/SmartTube/releases/latest";
+    private static final String ST_FALLBACK_URL =
+            "https://github.com/yuliskov/SmartTube/releases/download/32.80s/SmartTube_stable_32.80_universal.apk";
+    private static final String ST_PKG = "org.smarttube.stable";
 
     private static final String[] SHELL_PRESETS = {
             "id -u",
@@ -290,7 +295,7 @@ public final class AdbTab implements Tab {
         note.setPadding(0, 0, 0, Ui.dp(activity, 8));
         card.addView(note);
 
-        // One tap: the dash pulls and installs all three apps itself.
+        // One tap: the dash pulls and installs all four apps itself.
         card.addView(Ui.accent(activity, "⬇  Install / update ALL on dash",
                 v -> installAll()), topMargin(0));
         card.addView(Ui.note(activity, "…or one at a time:"), topMargin(8));
@@ -300,8 +305,12 @@ public final class AdbTab implements Tab {
         row.addView(Ui.button(activity, "Android Auto",
                 v -> installUrl(AA_URL, "com.saud.androidauto")), weightGap());
         card.addView(row, topMargin(4));
-        card.addView(Ui.button(activity, "CarPlay",
-                v -> installUrl(CP_URL, "com.saud.openplay")), topMargin(8));
+        LinearLayout row2 = Ui.row(activity);
+        row2.addView(Ui.button(activity, "CarPlay",
+                v -> installUrl(CP_URL, "com.saud.openplay")), weight());
+        row2.addView(Ui.button(activity, "SmartTube",
+                v -> installSmartTube()), weightGap());
+        card.addView(row2, topMargin(8));
 
         urlInput = new EditText(activity);
         urlInput.setHint("https://…/app.apk  (custom URL)");
@@ -338,22 +347,29 @@ public final class AdbTab implements Tab {
             return;
         }
         urlResult.setTextColor(Ui.DIM);
-        urlResult.setText("Dash is downloading + installing all three…");
-        final String[] urls = {NAV_URL, AA_URL, CP_URL};
-        final String[] pkgs = {"com.saud.ball", "com.saud.androidauto", "com.saud.openplay"};
-        conn.run(rpc -> rpc.installManyFromUrls(urls, pkgs, 600_000), (out, error) -> {
-            if (error != null) {
-                urlResult.setText("Failed: " + error.getMessage());
-                urlResult.setTextColor(Ui.BAD);
-                return;
-            }
-            boolean ok = out != null
-                    && out.toLowerCase(java.util.Locale.ROOT).contains("success");
-            urlResult.setText(out == null || out.trim().isEmpty()
-                    ? "(no output — is the dash online, with curl/wget?)"
-                    : out.trim());
-            urlResult.setTextColor(ok ? Ui.ACCENT : Ui.WARN);
-        });
+        urlResult.setText("Dash is downloading + installing all four…");
+        final String[] pkgs = {"com.saud.ball", "com.saud.androidauto", "com.saud.openplay", ST_PKG};
+        conn.run(rpc -> {
+            String[] urls = {NAV_URL, AA_URL, CP_URL, resolveSmartTubeUrl()};
+            return rpc.installManyFromUrls(urls, pkgs, 600_000);
+        }, (out, error) -> showUrlInstallOutcome(out, error,
+                "(no output — is the dash online, with curl/wget?)"));
+    }
+
+    private void installSmartTube() {
+        if (!Access.require(activity, Access.ADMIN)) {
+            return;
+        }
+        if (!conn.ready()) {
+            urlResult.setText("Connect to the scooter first.");
+            urlResult.setTextColor(Ui.WARN);
+            return;
+        }
+        urlResult.setTextColor(Ui.DIM);
+        urlResult.setText("Resolving latest SmartTube & installing on dash…");
+        conn.run(rpc -> rpc.installFromUrl(resolveSmartTubeUrl(), ST_PKG, 300_000),
+                (out, error) -> showUrlInstallOutcome(out, error,
+                        "(no output — is curl/wget on the dash, and is it online?)"));
     }
 
     private void installUrl(String url, String pkg) {
@@ -372,19 +388,69 @@ public final class AdbTab implements Tab {
         }
         urlResult.setTextColor(Ui.DIM);
         urlResult.setText("Dash is downloading + installing…");
-        conn.run(rpc -> rpc.installFromUrl(url, pkg, 300_000), (out, error) -> {
-            if (error != null) {
-                urlResult.setText("Failed: " + error.getMessage());
-                urlResult.setTextColor(Ui.BAD);
-                return;
+        conn.run(rpc -> rpc.installFromUrl(url, pkg, 300_000),
+                (out, error) -> showUrlInstallOutcome(out, error,
+                        "(no output — is curl/wget on the dash, and is it online?)"));
+    }
+
+    private void showUrlInstallOutcome(String out, Exception error, String emptyHint) {
+        if (error != null) {
+            urlResult.setText("Failed: " + error.getMessage());
+            urlResult.setTextColor(Ui.BAD);
+            return;
+        }
+        boolean ok = out != null
+                && out.toLowerCase(java.util.Locale.ROOT).contains("success");
+        urlResult.setText(out == null || out.trim().isEmpty() ? emptyHint : out.trim());
+        urlResult.setTextColor(ok ? Ui.ACCENT : Ui.WARN);
+    }
+
+    /** Resolves the latest official SmartTube universal APK URL, with fallback. */
+    private static String resolveSmartTubeUrl() {
+        try {
+            javax.net.ssl.HttpsURLConnection c = (javax.net.ssl.HttpsURLConnection)
+                    new java.net.URL(ST_API).openConnection();
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("User-Agent", "Pegasus-Updater");
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(8000);
+            if (c.getResponseCode() == 200) {
+                String body = new String(readStream(c.getInputStream()),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                org.json.JSONArray assets = new org.json.JSONObject(body).optJSONArray("assets");
+                String fallbackArm64 = null;
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        org.json.JSONObject a = assets.getJSONObject(i);
+                        String name = a.optString("name", "");
+                        String dl = a.optString("browser_download_url", "");
+                        if (name.endsWith("_universal.apk") && !dl.isEmpty()) {
+                            return dl;
+                        }
+                        if (fallbackArm64 == null && name.endsWith("_arm64-v8a.apk") && !dl.isEmpty()) {
+                            fallbackArm64 = dl;
+                        }
+                    }
+                }
+                if (fallbackArm64 != null) {
+                    return fallbackArm64;
+                }
             }
-            boolean ok = out != null
-                    && out.toLowerCase(java.util.Locale.ROOT).contains("success");
-            urlResult.setText(out == null || out.trim().isEmpty()
-                    ? "(no output — is curl/wget on the dash, and is it online?)"
-                    : out.trim());
-            urlResult.setTextColor(ok ? Ui.ACCENT : Ui.WARN);
-        });
+        } catch (Exception ignored) {
+        }
+        return ST_FALLBACK_URL;
+    }
+
+    private static byte[] readStream(java.io.InputStream in) throws Exception {
+        try (java.io.InputStream src = in) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = src.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
     }
 
     /** A weighted cell with a left gap, for the second button in a row. */
