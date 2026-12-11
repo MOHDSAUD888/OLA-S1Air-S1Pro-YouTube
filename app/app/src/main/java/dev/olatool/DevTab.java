@@ -1,13 +1,23 @@
 package dev.olatool;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.text.InputType;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 import dev.olatool.core.Faults;
 import dev.olatool.core.Live;
@@ -59,6 +69,12 @@ public final class DevTab implements Tab {
         info.setTypeface(android.graphics.Typeface.MONOSPACE);
         info.setTextIsSelectable(true);
         state.addView(info);
+        LinearLayout shareRow = Ui.row(activity);
+        shareRow.addView(Ui.accent(activity, "Share report", v -> shareReport()), weight());
+        LinearLayout.LayoutParams shareGap = weight();
+        shareGap.leftMargin = Ui.dp(activity, 8);
+        shareRow.addView(Ui.button(activity, "Copy report", v -> copyReport()), shareGap);
+        state.addView(shareRow, topMargin(10));
         body.addView(state, topMargin(0));
 
         body.addView(Ui.heading(activity, "Local switches"));
@@ -171,13 +187,63 @@ public final class DevTab implements Tab {
         }
     }
 
-    private void refresh(Live.Snapshot snapshot) {
-        long now = System.currentTimeMillis();
-        if (now - lastRender < RENDER_MS) {
-            return;
+    private void copyReport() {
+        String report = buildDiagnosticReport();
+        ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Pegasus diagnostic report", report));
+            Toast.makeText(activity, "Diagnostic report copied.", Toast.LENGTH_SHORT).show();
+            result.setText("Diagnostic report copied to clipboard.");
+            result.setTextColor(Ui.ACCENT);
         }
-        lastRender = now;
+    }
 
+    private void shareReport() {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Pegasus diagnostic report");
+        send.putExtra(Intent.EXTRA_TEXT, buildDiagnosticReport());
+        try {
+            activity.startActivity(Intent.createChooser(send, "Share diagnostic report"));
+        } catch (Exception e) {
+            copyReport();
+        }
+    }
+
+    private String buildDiagnosticReport() {
+        String appVer = "unknown";
+        try {
+            PackageInfo pi = activity.getPackageManager()
+                    .getPackageInfo(activity.getPackageName(), 0);
+            appVer = pi.versionName + " (" + pi.versionCode + ")";
+        } catch (Exception ignored) {
+        }
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append("Pegasus Diagnostic Report\n");
+        sb.append("app         ").append(appVer).append('\n');
+        sb.append("phone       ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(" (Android ").append(Build.VERSION.RELEASE).append(")\n");
+        sb.append(buildStateSummary(bus.snapshot()));
+        Live live = bus.live();
+        if (live != null) {
+            List<Live.Entry> entries = live.log();
+            if (!entries.isEmpty()) {
+                sb.append("\nrecent frames (max 15):\n");
+                SimpleDateFormat fmt = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
+                int count = Math.min(15, entries.size());
+                for (int i = 0; i < count; i++) {
+                    Live.Entry e = entries.get(i);
+                    sb.append(fmt.format(new Date(e.at)))
+                            .append("  0x").append(Integer.toHexString(e.id))
+                            .append(' ').append(e.name == null ? "" : e.name)
+                            .append(" [").append(e.hex).append("]\n");
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private String buildStateSummary(Live.Snapshot snapshot) {
         StringBuilder sb = new StringBuilder(512);
         sb.append("connection  ");
         if (conn.ready()) {
@@ -203,7 +269,17 @@ public final class DevTab implements Tab {
             sb.append("frames      ").append(snapshot.frames)
                     .append("   pps ").append(snapshot.pps).append('\n');
         }
-        info.setText(sb.toString());
+        return sb.toString();
+    }
+
+    private void refresh(Live.Snapshot snapshot) {
+        long now = System.currentTimeMillis();
+        if (now - lastRender < RENDER_MS) {
+            return;
+        }
+        lastRender = now;
+
+        info.setText(buildStateSummary(snapshot));
 
         List<Faults.Fault> simulated = bus.simulatedFaults();
         if (simulated.isEmpty()) {
