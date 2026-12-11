@@ -146,6 +146,9 @@ public final class Ui {
         private final RectF body = new RectF();
         private final RectF ring = new RectF();
         private final Path clip = new Path();
+        private Shader bodyShader;
+        private Shader hiShader;
+        private Shader shShader;
 
         SkeuoDrawable(Context c, int topColor, int bottomColor, int strokeColor,
                 int topHighlight, int glowColor, int radiusDp) {
@@ -160,50 +163,59 @@ public final class Ui {
         }
 
         @Override
-        public void draw(Canvas canvas) {
-            Rect b = getBounds();
-            if (b.isEmpty()) {
+        protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            if (bounds.isEmpty()) {
+                bodyShader = null;
+                hiShader = null;
+                shShader = null;
                 return;
             }
             float pad = 1.5f * density;
-            body.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
+            body.set(bounds.left + pad, bounds.top + pad, bounds.right - pad, bounds.bottom - pad);
+            float r = Math.min(body.height() * 0.5f, radiusDp * density);
+            clip.reset();
+            clip.addRoundRect(body, r, r, Path.Direction.CW);
+            ring.set(body.left - 0.5f * density, body.top - 0.5f * density,
+                    body.right + 0.5f * density, body.bottom + 0.5f * density);
+            bodyShader = new LinearGradient(0, body.top, 0, body.bottom,
+                    topColor, bottomColor, Shader.TileMode.CLAMP);
+            hiShader = topHighlight == 0 ? null : new LinearGradient(
+                    0, body.top, 0, body.top + 4f * density,
+                    topHighlight, 0x00FFFFFF, Shader.TileMode.CLAMP);
+            shShader = new LinearGradient(0, body.bottom - 3.5f * density, 0, body.bottom,
+                    0x00000000, 0x38000000, Shader.TileMode.CLAMP);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.isEmpty() || bodyShader == null) {
+                return;
+            }
             float r = Math.min(body.height() * 0.5f, radiusDp * density);
 
             // Outer dark bezel / ambient halo rim inside view bounds.
             if (glowColor != 0) {
                 stroke.setColor(glowColor);
                 stroke.setStrokeWidth(2.2f * density);
-                ring.set(body.left - 0.5f * density, body.top - 0.5f * density,
-                        body.right + 0.5f * density, body.bottom + 0.5f * density);
                 float rr = Math.min(ring.height() * 0.5f, r + density);
                 canvas.drawRoundRect(ring, rr, rr, stroke);
             }
 
             // Vertical 3D body gradient.
-            fill.setShader(new LinearGradient(
-                    0, body.top, 0, body.bottom,
-                    topColor, bottomColor, Shader.TileMode.CLAMP));
+            fill.setShader(bodyShader);
             canvas.drawRoundRect(body, r, r, fill);
-            fill.setShader(null);
 
             // Inner specular top edge & bottom depth shadow clipped inside pill.
-            clip.reset();
-            clip.addRoundRect(body, r, r, Path.Direction.CW);
             int save = canvas.save();
             canvas.clipPath(clip);
-            if (topHighlight != 0) {
-                float hiH = 4f * density;
-                fill.setShader(new LinearGradient(
-                        0, body.top, 0, body.top + hiH,
-                        topHighlight, 0x00FFFFFF, Shader.TileMode.CLAMP));
-                canvas.drawRect(body.left, body.top, body.right, body.top + hiH, fill);
-                fill.setShader(null);
+            if (hiShader != null) {
+                fill.setShader(hiShader);
+                canvas.drawRect(body.left, body.top, body.right, body.top + 4f * density, fill);
             }
-            float shH = 3.5f * density;
-            fill.setShader(new LinearGradient(
-                    0, body.bottom - shH, 0, body.bottom,
-                    0x00000000, 0x38000000, Shader.TileMode.CLAMP));
-            canvas.drawRect(body.left, body.bottom - shH, body.right, body.bottom, fill);
+            fill.setShader(shShader);
+            canvas.drawRect(body.left, body.bottom - 3.5f * density, body.right, body.bottom, fill);
             fill.setShader(null);
             canvas.restoreToCount(save);
 

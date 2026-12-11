@@ -133,14 +133,17 @@ public final class GroupTab implements Tab {
     private void paint() {
         for (int i = 0; i < segButtons.length; i++) {
             Button b = segButtons[i];
+            Context c = b.getContext();
             boolean on = i == current;
-            b.setTextColor(on ? Ui.ACCENT : Ui.DIM);
+            b.setTextColor(on ? Ui.TEXT : Ui.DIM);
             b.setTypeface(null, on ? android.graphics.Typeface.BOLD
                     : android.graphics.Typeface.NORMAL);
-            // Tinted, not solid: the solid accent is reserved for the one
-            // primary action on a screen.
-            b.setBackground(on ? Ui.round(b.getContext(), Ui.alpha(Ui.ACCENT, 0x26), 9, 0)
-                    : Ui.round(b.getContext(), 0x00000000, 9, 0));
+            // Skeuomorphic raised active chip inside the recessed segmented strip.
+            b.setBackground(on
+                    ? Ui.skeuomorphic(c, 0xFF283550, 0xFF192236,
+                            Ui.alpha(Ui.ACCENT, 0x77), 0x33FFFFFF,
+                            Ui.alpha(Ui.ACCENT, 0x26), 12, Ui.alpha(Ui.ACCENT, 0x33))
+                    : Ui.round(c, 0x00000000, 12, 0));
         }
     }
 }

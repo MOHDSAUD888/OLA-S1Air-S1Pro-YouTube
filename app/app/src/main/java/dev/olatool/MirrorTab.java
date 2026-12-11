@@ -1,6 +1,7 @@
 package dev.olatool;
 
 import android.app.Dialog;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
@@ -41,6 +42,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import dev.olatool.core.Addr;
 
@@ -80,7 +82,12 @@ public final class MirrorTab implements Tab {
     private final View startButton;
     private final View stopButton;
 
-    private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    private final ExecutorService sender = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "mirror-touch");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicLong pendingMove = new AtomicLong(-1L);
     private final Object netLock = new Object();
     private volatile boolean surfaceReady;
     private volatile boolean running;
@@ -643,21 +650,36 @@ public final class MirrorTab implements Tab {
         }
         final int x = clamp((int) (e.getX() * dashW / vw), dashW);
         final int y = clamp((int) (e.getY() * dashH / vh), dashH);
-        sender.execute(() -> {
-            try {
-                DataOutputStream c = control;
-                if (c != null) {
-                    synchronized (c) {
-                        c.writeByte(action);
-                        c.writeInt(x);
-                        c.writeInt(y);
-                        c.flush();
+        if (action == 2) {
+            long packed = (((long) x) << 32) | (y & 0xFFFFFFFFL);
+            if (pendingMove.getAndSet(packed) == -1L) {
+                sender.execute(() -> {
+                    long p = pendingMove.getAndSet(-1L);
+                    if (p != -1L) {
+                        sendTouch(2, (int) (p >>> 32), (int) p);
                     }
-                }
-            } catch (Exception ignored) {
+                });
             }
-        });
+        } else {
+            pendingMove.set(-1L);
+            sender.execute(() -> sendTouch(action, x, y));
+        }
         return true;
+    }
+
+    private void sendTouch(int action, int x, int y) {
+        try {
+            DataOutputStream c = control;
+            if (c != null) {
+                synchronized (c) {
+                    c.writeByte(action);
+                    c.writeInt(x);
+                    c.writeInt(y);
+                    c.flush();
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private static int clamp(int v, int max) {
@@ -727,14 +749,7 @@ public final class MirrorTab implements Tab {
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
                 fullscreenSurface = null;
-                MediaCodec dec = activeDecoder;
-                if (dec != null && surfaceReady) {
-                    try {
-                        dec.setOutputSurface(surfaceView.getHolder().getSurface());
-                    } catch (Exception e) {
-                        closeSocketOnly();
-                    }
-                }
+                restoreSurfaceOrPause();
             }
         });
 
@@ -746,7 +761,7 @@ public final class MirrorTab implements Tab {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout nav = Ui.row(activity);
-        nav.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 8), Ui.dp(activity, 12), Ui.dp(activity, 14));
+        nav.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 4), Ui.dp(activity, 12), Ui.dp(activity, 8));
         nav.addView(Ui.button(activity, "Back", v -> key(KEY_BACK)), weight());
         nav.addView(Ui.space(activity, 0), fixed(8));
         nav.addView(Ui.button(activity, "Home", v -> key(KEY_HOME)), weight());
@@ -757,23 +772,37 @@ public final class MirrorTab implements Tab {
         root.addView(nav, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        final int prevOrientation = activity.getRequestedOrientation();
         d.setOnDismissListener(dialog -> {
             fullscreenSurface = null;
-            MediaCodec dec = activeDecoder;
-            if (dec != null && surfaceReady) {
-                try {
-                    dec.setOutputSurface(surfaceView.getHolder().getSurface());
-                } catch (Exception e) {
-                    closeSocketOnly();
-                }
-            }
+            fullscreenDialog = null;
+            activity.setRequestedOrientation(prevOrientation);
+            restoreSurfaceOrPause();
         });
         Window w = d.getWindow();
         if (w != null) {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         }
         fullscreenDialog = d;
+        activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         d.show();
+    }
+
+    private void restoreSurfaceOrPause() {
+        MediaCodec dec = activeDecoder;
+        if (dec != null) {
+            if (surfaceReady) {
+                try {
+                    dec.setOutputSurface(surfaceView.getHolder().getSurface());
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+            if (running) {
+                surfacePaused = true;
+            }
+            closeSocketOnly();
+        }
     }
 
     /** Send typed text to the dash — e.g. into a YouTube search box. */

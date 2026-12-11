@@ -72,6 +72,14 @@ public final class SkeuomorphicToggle extends View {
     private final Path trackClip = new Path();
     private final Path thumbClip = new Path();
 
+    private Shader topShadowShader;
+    private Shader thumbSpecShader;
+    private Shader trackShader;
+    private Shader thumbShader;
+    private float cachedProgress = -1f;
+    private int cachedW;
+    private int cachedH;
+
     private boolean checked;
     private float progress; // 0f = off, 1f = on
     private String onLabel = "Live Sync";
@@ -199,6 +207,27 @@ public final class SkeuomorphicToggle extends View {
     }
 
     @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        float glowPad = dp(6);
+        float thumbPad = dp(4);
+        float trackTop = glowPad;
+        float thumbTop = trackTop + thumbPad;
+        topShadowShader = new LinearGradient(
+                0, trackTop, 0, trackTop + dp(12),
+                0x85000000, 0x00000000, Shader.TileMode.CLAMP);
+        thumbSpecShader = new LinearGradient(
+                0, thumbTop, 0, thumbTop + dp(5),
+                0xEEFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
+        cachedW = w;
+        cachedH = h;
+        cachedProgress = -1f;
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         int w = getWidth();
@@ -236,13 +265,28 @@ public final class SkeuomorphicToggle extends View {
         float br = bezelRect.height() * 0.5f;
         canvas.drawRoundRect(bezelRect, br, br, strokePaint);
 
+        if (w != cachedW || h != cachedH || trackShader == null || Float.compare(p, cachedProgress) != 0) {
+            int trackTopC = lerpColor(TRACK_OFF_TOP, TRACK_ON_TOP, p);
+            int trackBotC = lerpColor(TRACK_OFF_BOT, TRACK_ON_BOT, p);
+            int thumbTopC = lerpColor(THUMB_TOP_OFF, THUMB_TOP_ON, p);
+            int thumbBotC = lerpColor(THUMB_BOT_OFF, THUMB_BOT_ON, p);
+            float trackTop = dp(6);
+            float trackBot = h - dp(6);
+            float thumbPad = dp(4);
+            trackShader = new LinearGradient(
+                    0, trackTop, 0, trackBot,
+                    trackTopC, trackBotC, Shader.TileMode.CLAMP);
+            thumbShader = new LinearGradient(
+                    0, trackTop + thumbPad, 0, trackBot - thumbPad,
+                    thumbTopC, thumbBotC, Shader.TileMode.CLAMP);
+            cachedW = w;
+            cachedH = h;
+            cachedProgress = p;
+        }
+
         // 3. Recessed track gradient fill.
-        int trackTop = lerpColor(TRACK_OFF_TOP, TRACK_ON_TOP, p);
-        int trackBot = lerpColor(TRACK_OFF_BOT, TRACK_ON_BOT, p);
         paint.setAlpha(255);
-        paint.setShader(new LinearGradient(
-                0, trackRect.top, 0, trackRect.bottom,
-                trackTop, trackBot, Shader.TileMode.CLAMP));
+        paint.setShader(trackShader);
         canvas.drawRoundRect(trackRect, trackRadius, trackRadius, paint);
         paint.setShader(null);
 
@@ -263,9 +307,8 @@ public final class SkeuomorphicToggle extends View {
 
         // Inset top shadow (deep recessed groove).
         float shadowDepth = dp(12);
-        paint.setShader(new LinearGradient(
-                0, trackRect.top, 0, trackRect.top + shadowDepth,
-                0x85000000, 0x00000000, Shader.TileMode.CLAMP));
+        paint.setAlpha(255);
+        paint.setShader(topShadowShader);
         canvas.drawRect(trackRect.left, trackRect.top, trackRect.right,
                 trackRect.top + shadowDepth, paint);
         paint.setShader(null);
@@ -310,12 +353,8 @@ public final class SkeuomorphicToggle extends View {
         }
 
         // Thumb metallic top-to-bottom fill (reset alpha after soft drop shadow).
-        int thumbTopC = lerpColor(THUMB_TOP_OFF, THUMB_TOP_ON, p);
-        int thumbBotC = lerpColor(THUMB_BOT_OFF, THUMB_BOT_ON, p);
         paint.setAlpha(255);
-        paint.setShader(new LinearGradient(
-                0, thumbRect.top, 0, thumbRect.bottom,
-                thumbTopC, thumbBotC, Shader.TileMode.CLAMP));
+        paint.setShader(thumbShader);
         canvas.drawRoundRect(thumbRect, thumbR, thumbR, paint);
         paint.setShader(null);
 
@@ -325,9 +364,7 @@ public final class SkeuomorphicToggle extends View {
         int saveThumb = canvas.save();
         canvas.clipPath(thumbClip);
         paint.setAlpha(255);
-        paint.setShader(new LinearGradient(
-                0, thumbRect.top, 0, thumbRect.top + dp(5),
-                0xEEFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        paint.setShader(thumbSpecShader);
         canvas.drawRect(thumbRect.left, thumbRect.top, thumbRect.right,
                 thumbRect.top + dp(5), paint);
         paint.setShader(null);

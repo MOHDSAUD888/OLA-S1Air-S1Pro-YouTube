@@ -1,5 +1,6 @@
 package dev.olatool;
 
+import android.content.res.ColorStateList;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -79,8 +80,8 @@ public final class HomeTab implements Tab {
         socBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         socBar.setMax(100);
         socBar.setProgress(0);
-        socBar.getProgressDrawable().setColorFilter(
-                Ui.ACCENT, android.graphics.PorterDuff.Mode.SRC_IN);
+        socBar.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        socBar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.LINE));
         veh.body.addView(socBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 10)));
 
