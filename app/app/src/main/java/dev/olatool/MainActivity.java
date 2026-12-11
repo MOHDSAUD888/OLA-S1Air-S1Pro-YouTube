@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     private static final String KEY_MODE = "conn_mode";
     private static final String KEY_AUTOCONNECT = "autoconnect";
     private static final String KEY_UPDATE_SKIP = "update_skip_marker";
+    private static final String KEY_SEEN_ONBOARDING = "has_seen_onboarding";
     private static final String MODE_AUTO = "auto";
     private static final String MODE_DIRECT = "direct";
     // Top-level groups. Each hosts several related screens behind a segmented
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity {
     private int current = -1;
     private String pendingAddress;
     private String pendingUpdateMarker;
+    private boolean pendingOnboarding;
     private String connMode = MODE_AUTO;
     private Button modeAuto;
     private Button modeDirect;
@@ -162,6 +164,13 @@ public final class MainActivity extends Activity {
         autoConnect = prefs.getBoolean(KEY_AUTOCONNECT, false);
         styleAutoChip();
         scheduleAuto();
+        if (!prefs.getBoolean(KEY_SEEN_ONBOARDING, false)) {
+            if (Lock.anySet(this) && Lock.isLocked()) {
+                pendingOnboarding = true;
+            } else {
+                showOnboardingDialog();
+            }
+        }
         checkUpdateOnStartup();
     }
 
@@ -332,6 +341,10 @@ public final class MainActivity extends Activity {
             host.removeView(lockOverlay);
             lockOverlay = null;
         }
+        if (pendingOnboarding) {
+            pendingOnboarding = false;
+            showOnboardingDialog();
+        }
         showPendingUpdateDialog();
     }
 
@@ -408,6 +421,17 @@ public final class MainActivity extends Activity {
                 android.graphics.Typeface.NORMAL));
         appBar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView helpPill = Ui.pill(this, "?", Ui.DIM);
+        helpPill.setTextSize(12);
+        helpPill.setGravity(android.view.Gravity.CENTER);
+        helpPill.setMinHeight(Ui.dp(this, 36));
+        helpPill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        helpPill.setContentDescription("How to connect");
+        helpPill.setOnClickListener(Ui.haptic(v -> showOnboardingDialog()));
+        LinearLayout.LayoutParams helpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        helpLp.rightMargin = Ui.dp(this, 8);
+        appBar.addView(helpPill, helpLp);
         connPill = Ui.pill(this, "", Ui.DIM);
         connPill.setTextSize(12);
         connPill.setGravity(android.view.Gravity.CENTER);
@@ -969,6 +993,51 @@ public final class MainActivity extends Activity {
         }, "startup-update");
         t.setDaemon(true);
         t.start();
+    }
+
+    private void showOnboardingDialog() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        LinearLayout body = Ui.column(this);
+        int pad = Ui.dp(this, 18);
+        body.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 4));
+        String[] steps = {
+                "Turn on Personal Hotspot on your phone.",
+                "On the scooter, open Settings \u2192 Wi-Fi and join that hotspot.",
+                "Come back here and open BT \u2192 Scan (or paste the scooter's IPv4 / MAC above).",
+                "Keep the side stand UP and scooter screen awake, then tap Connect."
+        };
+        for (int i = 0; i < steps.length; i++) {
+            LinearLayout row = Ui.row(this);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView num = Ui.text(this, String.valueOf(i + 1), 12, Ui.ACCENT);
+            num.setGravity(android.view.Gravity.CENTER);
+            num.setTypeface(null, android.graphics.Typeface.BOLD);
+            num.setBackground(Ui.round(this, Ui.alpha(Ui.ACCENT, 0x1A), 14, Ui.alpha(Ui.ACCENT, 0x55)));
+            int sz = Ui.dp(this, 26);
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(sz, sz);
+            np.rightMargin = Ui.dp(this, 12);
+            row.addView(num, np);
+
+            TextView txt = Ui.text(this, steps[i], 13, Ui.TEXT);
+            row.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) {
+                rp.topMargin = Ui.dp(this, 10);
+            }
+            body.addView(row, rp);
+        }
+        Runnable markSeen = () -> getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(KEY_SEEN_ONBOARDING, true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("How to connect")
+                .setView(body)
+                .setPositiveButton("Got it", (d, w) -> markSeen.run())
+                .setOnCancelListener(d -> markSeen.run())
+                .show();
     }
 
     private void showPendingUpdateDialog() {
