@@ -159,6 +159,55 @@ public final class Provision {
                 + "if [ -f " + KEY_FILE + " ]; then echo \"key=$(wc -c < " + KEY_FILE + ")\"; else echo 'key=none'; fi\n";
     }
 
+    /**
+     * Reverts the head unit cleanly to factory software state without touching
+     * partitions or stock Ola apps: uninstalls known mod APKs, removes mod
+     * accessibility entries, cleans staged files in {@code /data/local/tmp},
+     * unmounts {@code /adb_keys}, returns to the stock dashboard, and
+     * optionally restores {@code persist.ola.security.scootermode=cust}.
+     */
+    public static String factoryCleanupScript(boolean restoreCustomerMode) {
+        String modPkgs = "com.saud.ball com.saud.androidauto com.saud.openplay "
+                + "dev.olatube org.smarttube.stable "
+                + "com.asjohn720.smartball com.asjohn720.androidauto com.asjohn720.openauto "
+                + "org.mozilla.focus";
+        StringBuilder b = new StringBuilder();
+        b.append("#!/system/bin/sh\n");
+        b.append("for p in ").append(modPkgs).append("; do\n");
+        b.append("  if pm list packages \"$p\" 2>/dev/null | grep -q \"package:$p\"; then\n");
+        b.append("    am force-stop \"$p\" 2>/dev/null\n");
+        b.append("    RES=$(pm uninstall \"$p\" 2>&1)\n");
+        b.append("    echo \"uninstall $p: $RES\"\n");
+        b.append("  fi\n");
+        b.append("done\n");
+        b.append("ACC=$(settings get secure enabled_accessibility_services 2>/dev/null)\n");
+        b.append("if [ -n \"$ACC\" ] && [ \"$ACC\" != \"null\" ]; then\n");
+        b.append("  CLEAN=$(printf '%s' \"$ACC\" | tr ':' '\\n' "
+                + "| grep -v -E 'com\\.saud\\.ball|dev\\.olatube|com\\.asjohn720\\.smartball' "
+                + "| paste -sd ':' -)\n");
+        b.append("  if [ -z \"$CLEAN\" ]; then\n");
+        b.append("    settings put secure enabled_accessibility_services \"\" 2>/dev/null\n");
+        b.append("    settings put secure accessibility_enabled 0 2>/dev/null\n");
+        b.append("  else\n");
+        b.append("    settings put secure enabled_accessibility_services \"$CLEAN\" 2>/dev/null\n");
+        b.append("  fi\n");
+        b.append("fi\n");
+        b.append("umount /adb_keys 2>/dev/null\n");
+        b.append("rm -f ").append(KEY_FILE)
+                .append(" /data/local/tmp/mirror.apk /data/local/tmp/pegasus_url.apk"
+                        + " /data/local/tmp/pegasus-stage.apk /data/local/tmp/pegasus-url-install*.sh\n");
+        b.append("am start -n com.olaelectric.hmiclient/.MainActivity >/dev/null 2>&1\n");
+        b.append("input keyevent 3 2>/dev/null\n");
+        if (restoreCustomerMode) {
+            b.append("setprop persist.ola.security.scootermode cust\n");
+            b.append("echo \"mode=$(getprop persist.ola.security.scootermode)\"\n");
+        } else {
+            b.append("echo \"mode=$(getprop persist.ola.security.scootermode) (kept)\"\n");
+        }
+        b.append("echo \"factory_cleanup=done\"\n");
+        return b.toString();
+    }
+
     /** Single-quotes a value for {@code sh}. */
     static String shellQuote(String value) {
         return "'" + value.replace("'", "'\\''") + "'";

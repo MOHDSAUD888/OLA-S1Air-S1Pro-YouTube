@@ -322,6 +322,12 @@ public final class SelfTest {
         eq("undo unmounts", true, undo.contains("umount /adb_keys"));
         eq("undo restores", true, undo.contains("scootermode 'serv'"));
         eq("undo default", true, Provision.undoScript(null).contains("scootermode 'cust'"));
+
+        String fcCust = Provision.factoryCleanupScript(true);
+        eq("factory uninstalls mods", true, fcCust.contains("com.saud.ball") && fcCust.contains("org.smarttube.stable"));
+        eq("factory unmounts adb", true, fcCust.contains("umount /adb_keys"));
+        eq("factory restores cust", true, fcCust.contains("scootermode cust"));
+        eq("factory keep mode", false, Provision.factoryCleanupScript(false).contains("setprop persist.ola.security.scootermode cust"));
     }
 
     // ---------------------------------------------------------- vehicle info

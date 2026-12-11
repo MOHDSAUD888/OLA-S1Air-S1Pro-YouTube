@@ -72,6 +72,7 @@ public final class AdbTab implements Tab {
     private TextView adbResult;
     private EditText urlInput;
     private TextView urlResult;
+    private TextView factoryResult;
 
     public AdbTab(MainActivity activity, Conn conn) {
         this.activity = activity;
@@ -88,6 +89,8 @@ public final class AdbTab implements Tab {
         body.addView(installCard(), topMargin(10));
 
         body.addView(urlInstallCard(), topMargin(10));
+
+        body.addView(factoryResetCard(), topMargin(10));
 
         body.addView(Ui.heading(activity, "Command"));
         body.addView(shellPresetBar());
@@ -281,6 +284,86 @@ public final class AdbTab implements Tab {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    // --------------------------------------------------- factory default cleanup
+
+    private View factoryResetCard() {
+        LinearLayout card = Ui.card(activity);
+        card.addView(Ui.heading(activity, "Back to factory default"));
+        TextView note = Ui.note(activity,
+                "Removes every mod APK (S1 Nav, Android Auto, CarPlay, YouTube overlay, "
+                        + "SmartTube), clears mod accessibility entries, cleans temp files, "
+                        + "unmounts /adb_keys, and returns to the stock dashboard. Does not "
+                        + "flash partitions or touch stock Ola apps.");
+        note.setPadding(0, 0, 0, Ui.dp(activity, 8));
+        card.addView(note);
+
+        card.addView(Ui.danger(activity, "Remove every mod (Factory default)",
+                v -> confirmFactoryCleanup()), topMargin(0));
+
+        factoryResult = Ui.text(activity, "", 11, Ui.DIM);
+        factoryResult.setTypeface(android.graphics.Typeface.MONOSPACE);
+        factoryResult.setTextIsSelectable(true);
+        factoryResult.setPadding(0, Ui.dp(activity, 8), 0, 0);
+        card.addView(factoryResult);
+        return card;
+    }
+
+    private void confirmFactoryCleanup() {
+        if (!Access.require(activity, Access.ADMIN)) {
+            return;
+        }
+        if (!conn.ready()) {
+            factoryResult.setText("Connect to the scooter first.");
+            factoryResult.setTextColor(Ui.WARN);
+            return;
+        }
+        final boolean ipv6 = conn.ipv6();
+        String msg = "This will uninstall all mod APKs from the dash, turn off mod "
+                + "accessibility overlays, unmount /adb_keys, clean temp files, and "
+                + "return to the stock Ola dashboard."
+                + (ipv6
+                ? "\n\nIt will also set scootermode back to 'cust' (your IPv6 link stays open)."
+                : "\n\nYou are connected over IPv4: choose whether to also set scootermode back to 'cust' (doing so will disconnect this IPv4 link at the end).");
+        AlertDialog.Builder b = new AlertDialog.Builder(activity)
+                .setTitle("Remove every mod?")
+                .setMessage(msg)
+                .setNegativeButton("Cancel", null);
+        if (ipv6) {
+            b.setPositiveButton("Remove all & restore cust",
+                    (d, w) -> runFactoryCleanup(true));
+        } else {
+            b.setPositiveButton("Remove mods (keep mode)",
+                    (d, w) -> runFactoryCleanup(false));
+            b.setNeutralButton("Remove & lock (cust)",
+                    (d, w) -> runFactoryCleanup(true));
+        }
+        b.show();
+    }
+
+    private void runFactoryCleanup(boolean restoreCustomerMode) {
+        factoryResult.setTextColor(Ui.DIM);
+        factoryResult.setText("Removing mods & restoring defaults…");
+        String script = Provision.factoryCleanupScript(restoreCustomerMode);
+        conn.run(rpc -> rpc.runScript("pegasus-factory-cleanup.sh", script, 60_000),
+                (out, error) -> {
+                    if (error != null) {
+                        if (restoreCustomerMode && !conn.ipv6()) {
+                            factoryResult.setText("Cleanup script ran and switched scootermode to cust "
+                                    + "(IPv4 connection closed as expected).");
+                            factoryResult.setTextColor(Ui.ACCENT);
+                        } else {
+                            factoryResult.setText("Failed: " + error.getMessage());
+                            factoryResult.setTextColor(Ui.BAD);
+                        }
+                        return;
+                    }
+                    boolean ok = out != null && out.contains("factory_cleanup=done");
+                    factoryResult.setText(out == null || out.trim().isEmpty()
+                            ? "Cleanup finished." : out.trim());
+                    factoryResult.setTextColor(ok ? Ui.ACCENT : Ui.WARN);
+                });
     }
 
     // ------------------------------------------------- dash self-install (URL)
