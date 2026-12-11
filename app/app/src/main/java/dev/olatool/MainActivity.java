@@ -164,6 +164,9 @@ public final class MainActivity extends Activity {
         autoConnect = prefs.getBoolean(KEY_AUTOCONNECT, false);
         styleAutoChip();
         scheduleAuto();
+        if (!saved.isEmpty() && !autoConnect) {
+            trySavedConnectOnLaunch(saved);
+        }
         if (!prefs.getBoolean(KEY_SEEN_ONBOARDING, false)) {
             if (Lock.anySet(this) && Lock.isLocked()) {
                 pendingOnboarding = true;
@@ -199,15 +202,31 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** One silent probe on cold start for the last saved scooter address. */
+    private void trySavedConnectOnLaunch(String saved) {
+        Thread t = new Thread(() -> {
+            if (!conn.ready() && canReachTarget(getApplicationContext(), saved, 1200)) {
+                runOnUiThread(() -> {
+                    if (!conn.ready() && connectButton != null && connectButton.isEnabled()
+                            && !isFinishing() && !isDestroyed()) {
+                        onConnectClicked();
+                    }
+                });
+            }
+        }, "startup-connect-probe");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Every few seconds while enabled: if the scooter's daemon answers and we
      *  are not connected, connect. The reachability probe keeps offline polls
      *  silent (no failed-connect flashes) until the scooter is actually up. */
     private void autoTick() {
         if (autoConnect && !conn.ready() && connectButton != null && connectButton.isEnabled()) {
             final String addr = address.getText().toString().trim();
-            if (!addr.isEmpty() && Addr.isIpv4(addr)) {
+            if (!addr.isEmpty()) {
                 new Thread(() -> {
-                    if (reachable(addr, 50005, 1500)) {
+                    if (canReachTarget(getApplicationContext(), addr, 1500)) {
                         runOnUiThread(() -> {
                             if (autoConnect && !conn.ready() && connectButton.isEnabled()) {
                                 onConnectClicked();
@@ -220,6 +239,34 @@ public final class MainActivity extends Activity {
         if (autoConnect) {
             autoHandler.postDelayed(autoPoll, 6000);
         }
+    }
+
+    private static boolean canReachTarget(android.content.Context ctx, String typed, int ms) {
+        if (typed == null || typed.trim().isEmpty()) {
+            return false;
+        }
+        String s = typed.trim();
+        if (Addr.isIpv4(s)) {
+            return reachable(s, 50005, ms);
+        }
+        if (Addr.isMac(s)) {
+            for (String ifName : Net.wifiInterfaceNames(ctx)) {
+                String ll = Addr.scopedLinkLocal(s, ifName);
+                if (ll != null && reachable(ll, 50005, ms)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (s.contains(":")) {
+            try {
+                Addr.Target t = Addr.parse(s, 50005);
+                return reachable(t.host, t.port, ms);
+            } catch (IllegalArgumentException ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private static boolean reachable(String ip, int port, int ms) {
