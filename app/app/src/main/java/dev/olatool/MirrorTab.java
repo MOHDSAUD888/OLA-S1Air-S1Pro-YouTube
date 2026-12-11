@@ -695,17 +695,8 @@ public final class MirrorTab implements Tab {
             return;
         }
         Dialog d = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        LinearLayout root = Ui.column(activity);
+        LinearLayout root = Ui.row(activity);
         root.setBackgroundColor(0xFF000000);
-        root.setGravity(Gravity.CENTER);
-
-        LinearLayout top = Ui.row(activity);
-        top.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 10), Ui.dp(activity, 12), Ui.dp(activity, 10));
-        TextView title = Ui.text(activity, "Dash Mirror (" + dashW + "×" + dashH + ")", 14, Ui.TEXT);
-        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        top.addView(Ui.danger(activity, "✕ Exit", v -> d.dismiss()));
-        root.addView(top, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         SurfaceView fullView = new SurfaceView(activity) {
             @Override
@@ -758,21 +749,27 @@ public final class MirrorTab implements Tab {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER);
         stage.addView(fullView, fp);
         root.addView(stage, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        LinearLayout nav = Ui.row(activity);
-        nav.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 4), Ui.dp(activity, 12), Ui.dp(activity, 8));
-        nav.addView(Ui.button(activity, "Back", v -> key(KEY_BACK)), weight());
-        nav.addView(Ui.space(activity, 0), fixed(8));
-        nav.addView(Ui.button(activity, "Home", v -> key(KEY_HOME)), weight());
-        nav.addView(Ui.space(activity, 0), fixed(8));
-        nav.addView(Ui.accent(activity, "YouTube", v -> ytOpen()), weight());
-        nav.addView(Ui.space(activity, 0), fixed(8));
-        nav.addView(Ui.button(activity, "Wake", v -> wakeDash()), weight());
-        root.addView(nav, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout rail = Ui.column(activity);
+        rail.setBackgroundColor(Ui.BG);
+        rail.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 10), Ui.dp(activity, 8), Ui.dp(activity, 10));
+        rail.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams gapLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gapLp.topMargin = Ui.dp(activity, 8);
+        rail.addView(Ui.danger(activity, "✕ Exit", v -> d.dismiss()), btnLp);
+        rail.addView(Ui.accent(activity, "YouTube", v -> ytOpen()), gapLp);
+        rail.addView(Ui.button(activity, "Home", v -> key(KEY_HOME)), gapLp);
+        rail.addView(Ui.button(activity, "Back", v -> key(KEY_BACK)), gapLp);
+        rail.addView(Ui.button(activity, "Wake", v -> wakeDash()), gapLp);
+        root.addView(rail, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 118), ViewGroup.LayoutParams.MATCH_PARENT));
 
         final int prevOrientation = activity.getRequestedOrientation();
+        d.setContentView(root);
         d.setOnDismissListener(dialog -> {
             fullscreenSurface = null;
             fullscreenDialog = null;
