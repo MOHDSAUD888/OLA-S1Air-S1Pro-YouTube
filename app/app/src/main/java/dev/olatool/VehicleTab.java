@@ -57,6 +57,10 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
     private final Ui.Kv uptimeRow;
     private final Ui.Kv registrationRow;
     private final Ui.Kv purchasedRow;
+    private final Ui.Kv androidRow;
+    private final Ui.Kv buildRow;
+    private final Ui.Kv hardwareRow;
+    private final Ui.Kv modeRow;
     private final Button refresh;
 
     private final RangeTile ecoTile;
@@ -273,6 +277,19 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
         details.body.addView(refresh, refreshLp);
         body.addView(details.card, margin());
 
+        // 3b. Hardware & firmware hub (read-only system properties).
+        Ui.Section fw = Ui.section(activity, "Hardware & firmware",
+                "Head-unit OS, SoC and security mode");
+        androidRow = addKv(fw.body, "Android OS");
+        buildRow = addKv(fw.body, "Build ID");
+        buildRow.value.setTextSize(12);
+        buildRow.value.setSingleLine(true);
+        buildRow.value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        buildRow.value.setMaxWidth(dp(200));
+        hardwareRow = addKv(fw.body, "SoC / Board");
+        modeRow = addKv(fw.body, "Scooter mode");
+        body.addView(fw.card, margin());
+
         // 4. Range by mode.
         Ui.Section range = Ui.section(activity, "Range by mode",
                 "Dash estimate for each mode");
@@ -463,6 +480,11 @@ final class VehicleTab implements Tab, Bus.Listener, CloudState.Listener {
         Ui.set(uptimeRow.value, orDash(info.uptime));
         Ui.set(registrationRow.value, orNotAvailable(info.registration));
         Ui.set(purchasedRow.value, orNotAvailable(info.purchaseDate));
+        Ui.set(androidRow.value, info.androidVersion.isEmpty()
+                ? Ui.DASH : "Android " + info.androidVersion);
+        Ui.set(buildRow.value, orDash(info.buildId));
+        Ui.set(hardwareRow.value, orDash(info.hardware));
+        Ui.set(modeRow.value, orDash(info.scooterMode));
         updateModel();
     }
 

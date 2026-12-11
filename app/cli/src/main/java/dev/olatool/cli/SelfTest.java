@@ -359,6 +359,13 @@ public final class SelfTest {
         eq("moveos 5.0 supported", Boolean.TRUE, VehicleInfo.isMoveOsSupported("MoveOS 5.0"));
         eq("moveos blank unknown", null, VehicleInfo.isMoveOsSupported(""));
         eq("moveos null unknown", null, VehicleInfo.isMoveOsSupported(null));
+
+        VehicleInfo hw = new VehicleInfo();
+        VehicleInfo.applyPropsLine(hw, "10|QKQ1.191008.001|msm8953|Ola S1 Pro|mfg\n");
+        eq("props android", "10", hw.androidVersion);
+        eq("props buildId", "QKQ1.191008.001", hw.buildId);
+        eq("props hardware", "msm8953 (Ola S1 Pro)", hw.hardware);
+        eq("props mode", "mfg", hw.scooterMode);
     }
 
     // ---------------------------------------------------------------- helpers

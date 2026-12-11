@@ -70,6 +70,10 @@ public final class VehicleInfo {
     public String uptime = "";
     public String registration = "";
     public String purchaseDate = "";
+    public String androidVersion = "";
+    public String buildId = "";
+    public String hardware = "";
+    public String scooterMode = "";
     public boolean loaded;
 
     public VehicleInfo() {
@@ -152,6 +156,17 @@ public final class VehicleInfo {
                     info.purchaseDate = Json.string(row, "purchased_on", "").trim();
                 }
             }
+        } catch (RuntimeException ignored) {
+            // leave empty
+        }
+
+        try {
+            String props = rpc.shell(
+                    "echo \"$(getprop ro.build.version.release)|$(getprop ro.build.display.id)"
+                            + "|$(getprop ro.board.platform)|$(getprop ro.product.model)"
+                            + "|$(getprop persist.ola.security.scootermode)\"",
+                    READ_TIMEOUT_MS);
+            applyPropsLine(info, props);
         } catch (RuntimeException ignored) {
             // leave empty
         }
@@ -276,6 +291,32 @@ public final class VehicleInfo {
             // fall through to the trimmed input
         }
         return trimmed;
+    }
+
+    /**
+     * Parses the pipe-delimited {@code release|displayId|platform|model|mode}
+     * string into hardware/firmware fields on {@code info}.
+     */
+    public static void applyPropsLine(VehicleInfo info, String line) {
+        if (info == null || line == null || line.trim().isEmpty()) {
+            return;
+        }
+        String firstLine = line.trim().split("\\r?\\n")[0];
+        String[] parts = firstLine.split("\\|", -1);
+        info.androidVersion = part(parts, 0);
+        info.buildId = part(parts, 1);
+        String platform = part(parts, 2);
+        String deviceModel = part(parts, 3);
+        if (!platform.isEmpty() && !deviceModel.isEmpty() && !platform.equalsIgnoreCase(deviceModel)) {
+            info.hardware = platform + " (" + deviceModel + ")";
+        } else {
+            info.hardware = !platform.isEmpty() ? platform : deviceModel;
+        }
+        info.scooterMode = part(parts, 4);
+    }
+
+    private static String part(String[] parts, int idx) {
+        return idx < parts.length ? parts[idx].trim() : "";
     }
 
     /**
