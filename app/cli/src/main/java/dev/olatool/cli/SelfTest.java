@@ -21,6 +21,7 @@ import dev.olatool.core.Msg;
 import dev.olatool.core.PanelData;
 import dev.olatool.core.Proto;
 import dev.olatool.core.Provision;
+import dev.olatool.core.Rpc;
 import dev.olatool.core.VehicleInfo;
 
 /**
@@ -366,6 +367,15 @@ public final class SelfTest {
         eq("props buildId", "QKQ1.191008.001", hw.buildId);
         eq("props hardware", "msm8953 (Ola S1 Pro)", hw.hardware);
         eq("props mode", "mfg", hw.scooterMode);
+
+        Rpc.Ram r1 = Rpc.parseRamInfo("MemTotal: 2913280 kB\nMemAvailable: 603136 kB\n");
+        eq("ram total", 2845, r1.totalMb);
+        eq("ram free", 589, r1.freeMb);
+        eq("ram used", 2256, r1.usedMb);
+
+        Rpc.Ram r2 = Rpc.parseRamInfo("MemTotal: 2048000 kB\nMemFree: 102400 kB\nBuffers: 51200 kB\nCached: 51200 kB\n");
+        eq("ram fallback free", 200, r2.freeMb);
+        eq("ram empty", null, Rpc.parseRamInfo(""));
     }
 
     // ---------------------------------------------------------------- helpers

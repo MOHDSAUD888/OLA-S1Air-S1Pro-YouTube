@@ -402,7 +402,11 @@ public final class Rpc implements Closeable {
 
     /** Live head-unit memory, parsed from {@code /proc/meminfo}. Null if unreadable. */
     public Ram ramInfo() {
-        String out = shell("cat /proc/meminfo", 8_000);
+        return parseRamInfo(shell("cat /proc/meminfo", 8_000));
+    }
+
+    /** Parses {@code /proc/meminfo} text into MB totals. Null if unreadable. */
+    public static Ram parseRamInfo(String out) {
         if (out == null || out.trim().isEmpty()) {
             return null;
         }

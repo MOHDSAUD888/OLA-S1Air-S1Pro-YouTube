@@ -39,7 +39,6 @@ public final class MainActivity extends Activity {
     private static final String KEY_MODE = "conn_mode";
     private static final String KEY_AUTOCONNECT = "autoconnect";
     private static final String KEY_UPDATE_SKIP = "update_skip_marker";
-    private static final String KEY_SEEN_ONBOARDING = "has_seen_onboarding";
     private static final String MODE_AUTO = "auto";
     private static final String MODE_DIRECT = "direct";
     // Top-level groups. Each hosts several related screens behind a segmented
@@ -167,11 +166,11 @@ public final class MainActivity extends Activity {
         if (!saved.isEmpty() && !autoConnect) {
             trySavedConnectOnLaunch(saved);
         }
-        if (!prefs.getBoolean(KEY_SEEN_ONBOARDING, false)) {
+        if (!OnboardingDialog.hasSeen(this)) {
             if (Lock.anySet(this) && Lock.isLocked()) {
                 pendingOnboarding = true;
             } else {
-                showOnboardingDialog();
+                OnboardingDialog.show(this);
             }
         }
         checkUpdateOnStartup();
@@ -390,7 +389,7 @@ public final class MainActivity extends Activity {
         }
         if (pendingOnboarding) {
             pendingOnboarding = false;
-            showOnboardingDialog();
+            OnboardingDialog.show(this);
         }
         showPendingUpdateDialog();
     }
@@ -474,7 +473,7 @@ public final class MainActivity extends Activity {
         helpPill.setMinHeight(Ui.dp(this, 36));
         helpPill.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
         helpPill.setContentDescription("How to connect");
-        helpPill.setOnClickListener(Ui.haptic(v -> showOnboardingDialog()));
+        helpPill.setOnClickListener(Ui.haptic(v -> OnboardingDialog.show(this)));
         LinearLayout.LayoutParams helpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         helpLp.rightMargin = Ui.dp(this, 8);
@@ -883,143 +882,14 @@ public final class MainActivity extends Activity {
     // ----------------------------------------------------------- saved targets
 
     private void showSavedDialog() {
-        final AlertDialog[] ref = new AlertDialog[1];
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = Ui.column(this);
-        int pad = Ui.dp(this, 16);
-        box.setPadding(pad, pad, pad, 0);
-        scroll.addView(box);
-
-        List<Targets.Target> saved = Targets.load(this);
-        if (saved.isEmpty()) {
-            box.addView(Ui.note(this,
-                    "No saved targets yet. Type an address above, then Save current."));
-        } else {
-            for (Targets.Target t : saved) {
-                LinearLayout card = Ui.card(this);
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                cp.topMargin = Ui.dp(this, 8);
-
-                LinearLayout line = Ui.row(this);
-                LinearLayout col = Ui.column(this);
-                TextView nm = Ui.text(this, t.name, 15, Ui.TEXT);
-                nm.setTypeface(nm.getTypeface(), android.graphics.Typeface.BOLD);
-                col.addView(nm);
-                col.addView(Ui.note(this, t.address));
-                line.addView(col, new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                Button use = Ui.accent(this, "Connect", v -> {
-                    if (ref[0] != null) {
-                        ref[0].dismiss();
-                    }
-                    useTarget(t.address);
-                });
-                line.addView(use);
-                card.addView(line);
-
-                Button del = Ui.danger(this, "Delete", v -> {
-                    Targets.remove(this, t.address);
-                    if (ref[0] != null) {
-                        ref[0].dismiss();
-                    }
-                    showSavedDialog();
-                });
-                card.addView(del, cp);
-                box.addView(card, cp);
-            }
-        }
-
-        box.addView(Ui.space(this, 12));
-        final EditText nameField = new EditText(this);
-        nameField.setHint("Name for the current address");
-        nameField.setTextColor(Ui.TEXT);
-        nameField.setHintTextColor(Ui.DIM);
-        nameField.setSingleLine(true);
-        box.addView(nameField);
-
-        ref[0] = new AlertDialog.Builder(this)
-                .setTitle("Saved targets")
-                .setView(scroll)
-                .setPositiveButton("Save current", (d, w) -> {
-                    String addr = address.getText().toString().trim();
-                    if (addr.isEmpty()) {
-                        Toast.makeText(this, "Type an address above first.",
-                                Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    String name = nameField.getText().toString().trim();
-                    Targets.add(this, name.isEmpty() ? addr : name, addr);
-                    Toast.makeText(this, "Saved.", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Close", null)
-                .create();
-        ref[0].show();
+        SavedTargetsDialog.show(this, address, this::useTarget);
     }
 
     private void showConnectionDetails() {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-        LinearLayout box = Ui.column(this);
-        int pad = Ui.dp(this, 18);
-        box.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 4));
-
-        boolean live = conn.ready();
+        String modeLabel = MODE_DIRECT.equals(connMode) ? "Direct IP / IPv6" : "Auto (BSSID/ARP/MAC)";
         String typed = address != null ? address.getText().toString().trim() : "";
-
-        Ui.Kv statusKv = new Ui.Kv(this, "Status");
-        Ui.set(statusKv.value, live ? (conn.ipv6() ? "Connected (IPv6)" : "Connected (IPv4)") : "Not connected");
-        statusKv.value.setTextColor(live ? (conn.ipv6() ? Ui.ACCENT : Ui.WARN) : Ui.DIM);
-        box.addView(statusKv);
-
-        Ui.Kv targetKv = new Ui.Kv(this, "Target");
-        Ui.set(targetKv.value, live && conn.target() != null
-                ? conn.target().toString() : (typed.isEmpty() ? Ui.DASH : typed));
-        box.addView(targetKv);
-
-        Ui.Kv modeKv = new Ui.Kv(this, "Mode");
-        Ui.set(modeKv.value, MODE_DIRECT.equals(connMode) ? "Direct IP / IPv6" : "Auto (BSSID/ARP/MAC)");
-        box.addView(modeKv);
-
-        Ui.Kv safeKv = new Ui.Kv(this, "Customer mode");
-        Ui.set(safeKv.value, !live ? Ui.DASH
-                : (conn.ipv6() ? "Safe (IPv6 stays open)" : "Drops on Customer mode (IPv4)"));
-        box.addView(safeKv);
-
-        Ui.Kv noteKv = new Ui.Kv(this, "Path");
-        Ui.set(noteKv.value, live && !conn.note().isEmpty() ? conn.note() : Ui.DASH);
-        box.addView(noteKv);
-
-        final Ui.Kv scooterKv = new Ui.Kv(this, "Scooter");
-        Ui.set(scooterKv.value, live ? "Reading…" : Ui.DASH);
-        box.addView(scooterKv);
-
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("Connection details")
-                .setView(box)
-                .setPositiveButton("Reconnect", (d, w) -> onConnectClicked())
-                .setNegativeButton("Close", null);
-        if (live) {
-            b.setNeutralButton("Disconnect", (d, w) -> onDisconnect());
-        }
-        b.show();
-
-        if (live) {
-            conn.run(dev.olatool.core.VehicleInfo::load, (info, err) -> {
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                if (err != null || info == null) {
-                    Ui.set(scooterKv.value, "Unavailable");
-                    return;
-                }
-                String model = info.model.isEmpty() ? "Ola S1" : info.model;
-                String os = info.moveOs.isEmpty() ? "" : " · " + info.moveOs;
-                Ui.set(scooterKv.value, model + os);
-            });
-        }
+        ConnectionDetailsDialog.show(this, conn, modeLabel, typed,
+                this::onConnectClicked, this::onDisconnect);
     }
 
     /** Fill the address, pick Auto for MAC or Direct for IP, and connect. */
@@ -1110,51 +980,6 @@ public final class MainActivity extends Activity {
         }, "startup-update");
         t.setDaemon(true);
         t.start();
-    }
-
-    private void showOnboardingDialog() {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-        LinearLayout body = Ui.column(this);
-        int pad = Ui.dp(this, 18);
-        body.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 4));
-        String[] steps = {
-                "Turn on Personal Hotspot on your phone.",
-                "On the scooter, open Settings \u2192 Wi-Fi and join that hotspot.",
-                "Come back here and open BT \u2192 Scan (or paste the scooter's IPv4 / MAC above).",
-                "Keep the side stand UP and scooter screen awake, then tap Connect."
-        };
-        for (int i = 0; i < steps.length; i++) {
-            LinearLayout row = Ui.row(this);
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            TextView num = Ui.text(this, String.valueOf(i + 1), 12, Ui.ACCENT);
-            num.setGravity(android.view.Gravity.CENTER);
-            num.setTypeface(null, android.graphics.Typeface.BOLD);
-            num.setBackground(Ui.round(this, Ui.alpha(Ui.ACCENT, 0x1A), 14, Ui.alpha(Ui.ACCENT, 0x55)));
-            int sz = Ui.dp(this, 26);
-            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(sz, sz);
-            np.rightMargin = Ui.dp(this, 12);
-            row.addView(num, np);
-
-            TextView txt = Ui.text(this, steps[i], 13, Ui.TEXT);
-            row.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) {
-                rp.topMargin = Ui.dp(this, 10);
-            }
-            body.addView(row, rp);
-        }
-        Runnable markSeen = () -> getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putBoolean(KEY_SEEN_ONBOARDING, true).apply();
-        new AlertDialog.Builder(this)
-                .setTitle("How to connect")
-                .setView(body)
-                .setPositiveButton("Got it", (d, w) -> markSeen.run())
-                .setOnCancelListener(d -> markSeen.run())
-                .show();
     }
 
     private void showPendingUpdateDialog() {
