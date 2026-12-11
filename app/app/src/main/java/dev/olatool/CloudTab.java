@@ -268,6 +268,8 @@ public final class CloudTab implements Tab {
         if (!OlaCloud.hasToken(ctx)) {
             setStatus("No access token yet. Tap “Set token” and paste your "
                     + "X-ACCESS-TOKEN (and X-UDA-UUID) from your Ola login.", Ui.WARN);
+        } else if (lastOkAt > 0) {
+            setStatus("Last updated " + ageLabel(lastOkAt) + ".", Ui.DIM);
         }
     }
 
@@ -299,7 +301,14 @@ public final class CloudTab implements Tab {
 
     private void render(OlaCloud.Status s) {
         if (!s.ok) {
-            setStatus(s.error == null ? "Could not reach Ola cloud." : s.error, Ui.BAD);
+            if (s.httpCode == 401 || s.httpCode == 403) {
+                String ago = lastOkAt > 0 ? " (last ok " + ageLabel(lastOkAt) + ")" : "";
+                setStatus("Token expired or rejected (HTTP " + s.httpCode
+                        + ") — tap Set token or Fetch token to update it" + ago + ".", Ui.BAD);
+            } else {
+                String ago = lastOkAt > 0 ? " (last ok " + ageLabel(lastOkAt) + ")" : "";
+                setStatus((s.error == null ? "Could not reach Ola cloud." : s.error) + ago, Ui.BAD);
+            }
             return;
         }
         lastOkAt = System.currentTimeMillis();
@@ -760,6 +769,19 @@ public final class CloudTab implements Tab {
     private void setStatus(String text, int color) {
         Ui.set(statusLine, text);
         statusLine.setTextColor(color);
+    }
+
+    private static String ageLabel(long sinceMs) {
+        long sec = Math.max(0L, (System.currentTimeMillis() - sinceMs) / 1000L);
+        if (sec < 60) {
+            return sec < 10 ? "just now" : sec + "s ago";
+        }
+        long min = sec / 60L;
+        if (min < 60) {
+            return min + " min ago";
+        }
+        long hrs = min / 60L;
+        return hrs + " hr ago";
     }
 
     /** Pulls a number out of the range field, which may be "73" or {"value":73}. */
