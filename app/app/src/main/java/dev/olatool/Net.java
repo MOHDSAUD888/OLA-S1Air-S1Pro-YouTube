@@ -95,6 +95,12 @@ public final class Net {
             throw new IllegalArgumentException("Type the scooter's IPv4 address first.");
         }
 
+        // MAC address pasted directly by the user (colon, dash, or bare hex):
+        // derive its EUI-64 link-local IPv6 on active Wi-Fi/hotspot interfaces.
+        if (Addr.isMac(input)) {
+            return connectByMac(context, input, timeoutMs);
+        }
+
         // Escape hatch for testing: an IPv6 literal is accepted as typed.
         if (input.contains(":")) {
             Addr.Target target = Addr.parse(input, Rpc.DEFAULT_PORT);
@@ -204,6 +210,55 @@ public final class Net {
             // No interfaces readable: fall through to the other paths.
         }
         return false;
+    }
+
+    private static Result connectByMac(Context context, String mac, long timeoutMs) {
+        List<String> tried = new ArrayList<>();
+        String failure = null;
+        for (String ifName : wifiInterfaceNames(context)) {
+            String host = Addr.scopedLinkLocal(mac, ifName);
+            if (host == null || tried.contains(host)) {
+                continue;
+            }
+            Addr.Target target = new Addr.Target(host, Rpc.DEFAULT_PORT, true);
+            try {
+                Rpc rpc = Rpc.open(target, timeoutMs);
+                return new Result(rpc, target, true, "derived from MAC (" + ifName + ")");
+            } catch (RuntimeException e) {
+                tried.add(host);
+                failure = e.getMessage();
+            }
+        }
+        throw new IllegalStateException(
+                "Cannot reach the scooter from MAC " + mac + ".\n"
+                        + (tried.isEmpty() ? "No active Wi-Fi or hotspot interface found." : "Tried " + tried)
+                        + (failure == null ? "" : "\n" + failure));
+    }
+
+    /**
+     * Returns active Wi-Fi / hotspot interface names (e.g. {@code ap0},
+     * {@code wlan0}, {@code swlan0}) for link-local IPv6 discovery.
+     */
+    public static List<String> wifiInterfaceNames(Context context) {
+        List<String> names = new ArrayList<>();
+        LinkProperties lp = linkProperties(context);
+        if (lp != null && lp.getInterfaceName() != null && !lp.getInterfaceName().isEmpty()) {
+            names.add(lp.getInterfaceName());
+        }
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) {
+                    continue;
+                }
+                String n = nif.getName();
+                if ((n.startsWith("ap") || n.startsWith("wlan") || n.startsWith("swlan")
+                        || n.startsWith("p2p") || n.startsWith("softap")) && !names.contains(n)) {
+                    names.add(n);
+                }
+            }
+        } catch (SocketException ignored) {
+        }
+        return names;
     }
 
     /** The MAC the kernel has for {@code ipv4}, or null. */

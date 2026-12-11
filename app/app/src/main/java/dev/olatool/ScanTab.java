@@ -11,14 +11,18 @@ import android.widget.TextView;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -129,46 +133,77 @@ public final class ScanTab implements Tab {
         }
         String own = Net.ourIpv4(ctx);
         final String prefix = Addr.ipv4Prefix24(own);
-        if (prefix == null) {
-            setStatus("No IPv4 network to scan. Join a Wi-Fi first.", Ui.WARN);
+        final List<String> ifaces = Net.wifiInterfaceNames(ctx);
+        if (prefix == null && ifaces.isEmpty()) {
+            setStatus("No Wi-Fi or hotspot network to scan. Join a Wi-Fi or enable hotspot first.", Ui.WARN);
             return;
         }
         list.removeAllViews();
         scanning = true;
         scanButton.setText("Stop");
-        setStatus("Scanning " + prefix + "0/24 …", Ui.ACCENT);
+        setStatus(prefix != null
+                ? "Scanning " + prefix + "0/24 and IPv6 link-local…"
+                : "Scanning IPv6 link-local neighbors…", Ui.ACCENT);
 
-        final String gateway = prefix + "1";
+        final String gateway = prefix != null ? prefix + "1" : "";
         pool = Executors.newFixedThreadPool(48, r -> {
             Thread t = new Thread(r, "scan");
             t.setDaemon(true);
             return t;
         });
-        final AtomicInteger pending = new AtomicInteger(0);
+        final AtomicInteger pending = new AtomicInteger(1 + (prefix != null ? 254 : 0));
         final AtomicInteger found = new AtomicInteger(0);
-        for (int i = 1; i <= 254; i++) {
-            final String ip = prefix + i;
-            pending.incrementAndGet();
-            pool.execute(() -> {
-                try {
+        final Set<String> seenIpv6 = Collections.synchronizedSet(new LinkedHashSet<>());
+
+        pool.execute(() -> {
+            try {
+                if (!scanning) {
+                    return;
+                }
+                for (Ipv6Candidate c : discoverIpv6Candidates(ifaces)) {
                     if (!scanning) {
                         return;
                     }
-                    List<Integer> open = probe(ip);
-                    boolean reachable = open.isEmpty() && reachable(ip);
-                    if (!open.isEmpty() || reachable) {
-                        final String mac = arpMac(ip);
-                        final boolean self = ip.equals(own);
-                        final boolean gw = ip.equals(gateway);
-                        found.incrementAndGet();
-                        post(() -> addDevice(ip, mac, open, self, gw));
+                    if (!seenIpv6.add(c.ip)) {
+                        continue;
                     }
-                } finally {
-                    if (pending.decrementAndGet() == 0) {
-                        post(() -> finish(found.get()));
+                    if (portOpen(c.ip, 50005, 450)) {
+                        found.incrementAndGet();
+                        final List<Integer> open = Collections.singletonList(50005);
+                        post(() -> addDevice(c.ip, c.mac, open, false, false));
                     }
                 }
-            });
+            } finally {
+                if (pending.decrementAndGet() == 0) {
+                    post(() -> finish(found.get()));
+                }
+            }
+        });
+
+        if (prefix != null) {
+            for (int i = 1; i <= 254; i++) {
+                final String ip = prefix + i;
+                pool.execute(() -> {
+                    try {
+                        if (!scanning) {
+                            return;
+                        }
+                        List<Integer> open = probe(ip);
+                        boolean reachable = open.isEmpty() && reachable(ip);
+                        if (!open.isEmpty() || reachable) {
+                            final String mac = arpMac(ip);
+                            final boolean self = ip.equals(own);
+                            final boolean gw = ip.equals(gateway);
+                            found.incrementAndGet();
+                            post(() -> addDevice(ip, mac, open, self, gw));
+                        }
+                    } finally {
+                        if (pending.decrementAndGet() == 0) {
+                            post(() -> finish(found.get()));
+                        }
+                    }
+                });
+            }
         }
     }
 
@@ -266,6 +301,93 @@ public final class ScanTab implements Tab {
             }
         }
         return open;
+    }
+
+    private static final class Ipv6Candidate {
+        final String ip;
+        final String mac;
+
+        Ipv6Candidate(String ip, String mac) {
+            this.ip = ip;
+            this.mac = mac;
+        }
+    }
+
+    /**
+     * Discovers link-local IPv6 candidates via {@code ping6 ff02::1%iface} and
+     * {@code ip neigh}, deriving EUI-64 addresses from neighbor MACs too.
+     */
+    private static List<Ipv6Candidate> discoverIpv6Candidates(List<String> ifaces) {
+        Map<String, Ipv6Candidate> out = new LinkedHashMap<>();
+        for (String iface : ifaces) {
+            String pingOut = runCommandOutput(new String[]{"ping6", "-c", "1", "-w", "2", "ff02::1%" + iface});
+            if (pingOut.isEmpty()) {
+                pingOut = runCommandOutput(new String[]{"ping", "-6", "-c", "1", "-W", "2", "ff02::1%" + iface});
+            }
+            for (String line : pingOut.split("\\r?\\n")) {
+                String lower = line.toLowerCase(Locale.ROOT);
+                int idx = lower.indexOf("from ");
+                if (idx < 0 || !lower.contains("bytes from")) {
+                    continue;
+                }
+                String rest = line.substring(idx + 5).trim();
+                String token = rest.split("\\s+")[0].replaceAll(":$", "");
+                if (token.toLowerCase(Locale.ROOT).startsWith("fe80")) {
+                    String scoped = token.contains("%") ? token : token + "%" + iface;
+                    out.putIfAbsent(scoped, new Ipv6Candidate(scoped, null));
+                }
+            }
+        }
+        String neighOut = runCommandOutput(new String[]{"ip", "neigh"});
+        for (String line : neighOut.split("\\r?\\n")) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length < 4) {
+                continue;
+            }
+            String addr = parts[0];
+            String dev = "";
+            String mac = null;
+            for (int i = 1; i + 1 < parts.length; i++) {
+                if ("dev".equals(parts[i])) {
+                    dev = parts[i + 1];
+                } else if ("lladdr".equals(parts[i]) && Addr.isMac(parts[i + 1])) {
+                    mac = parts[i + 1].toUpperCase(Locale.ROOT);
+                }
+            }
+            if (addr.toLowerCase(Locale.ROOT).startsWith("fe80")) {
+                String scoped = addr.contains("%") || dev.isEmpty() ? addr : addr + "%" + dev;
+                out.put(scoped, new Ipv6Candidate(scoped, mac));
+            }
+            if (mac != null && !dev.isEmpty()) {
+                String eui = Addr.scopedLinkLocal(mac, dev);
+                if (eui != null) {
+                    out.putIfAbsent(eui, new Ipv6Candidate(eui, mac));
+                }
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static String runCommandOutput(String[] cmd) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            }
+            p.waitFor();
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (p != null) {
+                p.destroy();
+            }
+        }
     }
 
     private static boolean portOpen(String ip, int port, int timeoutMs) {

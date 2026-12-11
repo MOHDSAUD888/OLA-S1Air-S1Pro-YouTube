@@ -10,6 +10,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.util.List;
 import java.util.Map;
 
+import dev.olatool.core.Addr;
 import dev.olatool.core.Can;
 import dev.olatool.core.Codec;
 import dev.olatool.core.Dbc;
@@ -40,6 +41,7 @@ public final class SelfTest {
     public static void main(String[] args) throws Exception {
         json();
         codec();
+        addr();
         proto();
         canFrames();
         dbc();
@@ -74,6 +76,15 @@ public final class SelfTest {
                 new String(Codec.unbase64("aGVsbG8="), StandardCharsets.UTF_8));
         eq("base64 no padding", "hello",
                 new String(Codec.unbase64("aGVsbG8"), StandardCharsets.UTF_8));
+    }
+
+    private static void addr() {
+        eq("mac colon", true, Addr.isMac("3a:2b:7c:06:5d:a8"));
+        eq("mac dash", true, Addr.isMac("3a-2b-7c-06-5d-a8"));
+        eq("mac bare", true, Addr.isMac("3a2b7c065da8"));
+        eq("mac bad", false, Addr.isMac("02:00:00:00:00:00"));
+        eq("eui64 colon", "fe80::382b:7cff:fe06:5da8", Addr.linkLocalFromMac("3a:2b:7c:06:5d:a8"));
+        eq("eui64 bare", "fe80::382b:7cff:fe06:5da8", Addr.linkLocalFromMac("3a2b7c065da8"));
     }
 
     private static void proto() {

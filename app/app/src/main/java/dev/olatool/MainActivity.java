@@ -589,15 +589,14 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        if (!Addr.isIpv4(typed) && !typed.contains(":")) {
-            setStatus("Auto mode needs the scooter's IPv4. For a public IP, a global "
+        if (!Addr.isIpv4(typed) && !typed.contains(":") && !Addr.isMac(typed)) {
+            setStatus("Auto mode needs the scooter's IPv4 or MAC. For a public IP, a global "
                     + "IPv6 or host:port, switch “Connect via” to Direct.", Ui.WARN);
             return;
         }
 
-        if (!Addr.isIpv4(typed) || Net.isOwnIpv4(typed)) {
-            // No BSSID is needed when the address is our own: that is the
-            // on-device case, and it talks to its own loopback.
+        if (!Addr.isIpv4(typed) || Addr.isMac(typed) || Net.isOwnIpv4(typed)) {
+            // Direct IPv6, pasted MAC, or on-device loopback: no Wi-Fi BSSID needed.
             doConnect(typed);
             return;
         }
@@ -801,7 +800,7 @@ public final class MainActivity extends Activity {
         if (address != null) {
             address.setHint(direct
                     ? "IPv4 / IPv6 / host:port (public or [fe80::1%wlan0])"
-                    : "scooter IPv4, e.g. 192.168.1.5");
+                    : "scooter IPv4 or MAC, e.g. 192.168.1.5");
         }
         if (persist) {
             setStatus(direct

@@ -126,8 +126,19 @@ public final class Addr {
             return null;
         }
         String s = text.trim().replace("-", ":").toLowerCase();
-        if (s.equals("02:00:00:00:00:00") || s.isEmpty()) {
+        if (s.equals("02:00:00:00:00:00") || s.equals("020000000000") || s.isEmpty()) {
             return null;   // Android's placeholder for "redacted"
+        }
+        if (s.length() == 12 && !s.contains(":")) {
+            byte[] out = new byte[6];
+            for (int i = 0; i < 6; i++) {
+                try {
+                    out[i] = (byte) Integer.parseInt(s.substring(i * 2, i * 2 + 2), 16);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+            return out;
         }
         String[] parts = s.split(":", -1);
         if (parts.length != 6) {
