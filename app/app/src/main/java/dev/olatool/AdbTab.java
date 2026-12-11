@@ -6,7 +6,9 @@ import android.content.SharedPreferences;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -47,6 +49,16 @@ public final class AdbTab implements Tab {
     private static final String AA_URL = REL + "s1mods-apks/Pegasus-AndroidAuto.apk";
     private static final String CP_URL = REL + "s1mods-apks/Pegasus-CarPlay.apk";
 
+    private static final String[] SHELL_PRESETS = {
+            "id -u",
+            "getprop ro.product.model",
+            "getprop persist.ola.security.scootermode",
+            "pm list packages -3",
+            "cat /proc/meminfo",
+            "df -h /data",
+            "dumpsys battery"
+    };
+
     private final MainActivity activity;
     private final Conn conn;
     private final ScrollView page;
@@ -73,6 +85,7 @@ public final class AdbTab implements Tab {
         body.addView(urlInstallCard(), topMargin(10));
 
         body.addView(Ui.heading(activity, "Command"));
+        body.addView(shellPresetBar());
 
         input = new EditText(activity);
         input.setText("getprop ro.build.version.release");
@@ -110,6 +123,33 @@ public final class AdbTab implements Tab {
                         + "push it as a .sh file and run that instead.");
         footer.setPadding(0, Ui.dp(activity, 10), 0, 0);
         body.addView(footer);
+    }
+
+    private View shellPresetBar() {
+        HorizontalScrollView scroll = new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setPadding(0, 0, 0, Ui.dp(activity, 8));
+        LinearLayout row = Ui.row(activity);
+        for (int i = 0; i < SHELL_PRESETS.length; i++) {
+            final String cmd = SHELL_PRESETS[i];
+            Button chip = Ui.button(activity, cmd, v -> {
+                input.setText(cmd);
+                input.setSelection(cmd.length());
+            });
+            chip.setTextSize(11);
+            chip.setTypeface(android.graphics.Typeface.MONOSPACE);
+            chip.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 4),
+                    Ui.dp(activity, 10), Ui.dp(activity, 4));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) {
+                lp.leftMargin = Ui.dp(activity, 6);
+            }
+            row.addView(chip, lp);
+        }
+        scroll.addView(row);
+        return scroll;
     }
 
     // ------------------------------------------------------------- apk install
